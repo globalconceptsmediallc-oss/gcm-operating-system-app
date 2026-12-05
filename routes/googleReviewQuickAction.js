@@ -1,26 +1,28 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/googleReviewQuickAction.js
-   Version: 1.0.2
+   Version: 1.1.0
    Status: Production Road-Test Candidate
    Sprint: Google Review Quick Action
    Purpose:
    Handle routine Google Business Profile review notifications without sending
    them through the full Finding / Communication / Investigation / Work flow.
    The source email remains durable evidence in email_intake. The only business
-   metric exposed by this route is the client's count of processed reviews for
-   the month. One intake can be counted only once.
+   metric for the legacy action remains a monthly count. Structured individual
+   reviews use an authenticated ledger and retain one source per batch.
    ========================================================= */
 
 import { ACTIONS, VERSION } from "../shared/config.js";
 import { getDatabase } from "../shared/database.js";
 import { jsonResponse, logWorkerError, safeErrorMessage } from "../shared/http.js";
 
-export const GOOGLE_REVIEW_QUICK_ACTION_VERSION = "1.0.2";
+import { REVIEW_RECORD_OPERATIONS, handleReviewRecords, readReputationSummary } from "./googleReviewRecords.js";
+
+export const GOOGLE_REVIEW_QUICK_ACTION_VERSION = "1.1.0";
 
 const CLASSIFICATION_SOURCE = "google_review_quick_action";
 
-export async function handleGoogleReviewQuickAction(body, env, requestId) {
+export async function handleGoogleReviewQuickAction(body, env, requestId, request) {
   const db = getDatabase(env);
 
   if (!db || typeof db.prepare !== "function") {
@@ -60,6 +62,10 @@ export async function handleGoogleReviewQuickAction(body, env, requestId) {
         action:ACTIONS.GOOGLE_REVIEW_QUICK_ACTION,
         error:`Client #${clientId} was not found.`
       },404);
+    }
+
+    if (REVIEW_RECORD_OPERATIONS.has(operation)) {
+      return await handleReviewRecords(body, env, requestId, request, db, client);
     }
 
     if (operation === "get_month_count") {
@@ -309,22 +315,8 @@ async function loadIntake(db, intakeId, workspaceKey) {
 }
 
 async function getMonthlyCount(db, workspaceKey, clientId, reviewMonth) {
-  const result = await db.prepare(`
-    SELECT COUNT(*) AS count
-    FROM email_intake
-    WHERE workspace_key = ?
-      AND client_id = ?
-      AND processing_status = 'processed'
-      AND classification_source = ?
-      AND classification_json LIKE ?
-  `).bind(
-    workspaceKey,
-    clientId,
-    CLASSIFICATION_SOURCE,
-    `%"reviewMonth":"${reviewMonth}"%`
-  ).first();
-
-  return Number(result?.count || 0);
+  const summary = await readReputationSummary(db, workspaceKey, clientId, reviewMonth);
+  return summary.monthlyCount;
 }
 
 function hasDownstreamLink(record) {

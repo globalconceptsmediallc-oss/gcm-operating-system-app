@@ -1,6 +1,6 @@
 /* =========================================================
  GCM OS · tests/socialPublishingOperator.test.js
- Version: 1.0.1
+ Version: 1.0.2
  Auth, exact-client publisher attribution, revision history and
  duplicate-safe extras. All tests use an isolated in-memory D1 mock.
  ========================================================= */
@@ -155,7 +155,7 @@ assert.match(html,/ses-social-history-2026/);
 assert.match(html,/publisher-dialog/);
 assert.match(html,/extra-dialog/);
 assert.match(worker,/SOCIAL_PUBLISHING_OPERATIONS_ACTION/);
-assert.match(worker,/Version: 7\.44\.3/);
+assert.match(worker,/Version: 7\.44\.4/);
 assert.match(migration,/CREATE TABLE IF NOT EXISTS social_publishing_authorship_history/);
 assert.match(migration,/external_dedupe_key/);
 assert.doesNotMatch(migration,/UPDATE\s+forward_look_dispositions/i);

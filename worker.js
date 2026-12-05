@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: worker.js
-   Version: 7.44.3
+   Version: 7.44.4
    Status: OS 2.0 Production Road-Test Candidate
    Source: Production worker.js 7.35.0
    Sprint: Universal Email Intake — Human Disposition
@@ -9,6 +9,9 @@
             durable Prospecting Radar + CRM operations required to connect
             scheduled prospects, discovery, proposals, follow-up, agreements,
             payments, and eventual Client handoff.
+
+   Changes in 7.44.4:
+   - Passes the request to the Google review route for authenticated individual review capture.
 
    Changes in 7.44.3:
    - Adds authenticated Social Publishing Library publisher attribution and extra placements.
@@ -344,7 +347,7 @@ import {
   GMAIL_INTAKE_SYNC_VERSION
 } from "./routes/gmailIntakeSync.js";
 
-const WORKER_FILE_VERSION = "7.44.3";
+const WORKER_FILE_VERSION = "7.44.4";
 
 const SUPPORTED_ACTIONS = [
   ACTIONS.ANALYZE_COMMUNICATION,
@@ -565,7 +568,7 @@ export default {
           return await handleEmailIntakeDisposition(body, env, requestId);
 
         case ACTIONS.GOOGLE_REVIEW_QUICK_ACTION:
-          return await handleGoogleReviewQuickAction(body, env, requestId);
+          return await handleGoogleReviewQuickAction(body, env, requestId, request);
 
         case ACTIONS.SYNC_GMAIL_INTAKE:
           return await handleGmailIntakeSync(body, env, requestId);
