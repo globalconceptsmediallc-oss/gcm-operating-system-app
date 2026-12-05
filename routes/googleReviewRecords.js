@@ -1,10 +1,10 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/googleReviewRecords.js
-   Version: 1.0.1
+   Version: 1.0.2
    Status: Candidate — Priority 1
    Purpose: Authenticated, atomic individual review capture and reputation readback.
-   Legacy one-email counts remain separate; no artificial operational records.
+   Preserves legacy counts and includes weighted Quick Action notification counts.
    ========================================================= */
 
 import { authorizeOsRequest } from "../shared/osAuth.js";
@@ -106,7 +106,11 @@ export async function normalizeReviewRows(input, intake) {
 
 export async function readReputationSummary(db, workspaceKey, clientId, reviewMonth) {
   const legacy = await db.prepare(
-    "SELECT COUNT(*) AS count FROM email_intake ei WHERE ei.workspace_key=? AND ei.client_id=? " +
+    "SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN json_valid(ei.classification_json) THEN " +
+    "CASE WHEN json_type(ei.classification_json,'$.reviewCount')='integer' " +
+    "AND json_extract(ei.classification_json,'$.reviewCount') BETWEEN 1 AND 1000 " +
+    "THEN json_extract(ei.classification_json,'$.reviewCount') ELSE 1 END ELSE 1 END),0) AS review_count " +
+    "FROM email_intake ei WHERE ei.workspace_key=? AND ei.client_id=? " +
     "AND ei.processing_status='processed' AND ei.classification_source=? AND ei.classification_json LIKE ? " +
     "AND NOT EXISTS (SELECT 1 FROM google_review_batches b WHERE b.workspace_key=ei.workspace_key AND b.source_intake_id=ei.id)"
   ).bind(workspaceKey,clientId,LEGACY,'%\"reviewMonth\":\"'+reviewMonth+'\"%').first();
@@ -127,8 +131,9 @@ export async function readReputationSummary(db, workspaceKey, clientId, reviewMo
     "ORDER BY profile_observed_on DESC,id DESC LIMIT 1"
   ).bind(workspaceKey,clientId,reviewMonth).first();
   const legacyCount=Number(legacy?.count||0), individualCount=Number(records?.count||0);
+  const quickActionReviewCount=Number(legacy?.review_count||0);
   return {
-    reviewMonth, monthlyCount:legacyCount+individualCount, legacyCount, individualCount,
+    reviewMonth, monthlyCount:quickActionReviewCount+individualCount, legacyCount, quickActionReviewCount, individualCount,
     averageRating:records?.average_rating == null ? null : Number(records.average_rating),
     publishedCount:Number(records?.published||0), pendingCount:Number(records?.pending||0),
     unverifiedCount:Number(records?.unverified||0), notificationDatedCount:Number(records?.notification_dated||0),

@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: shared/today-email-intake.js
-   Version: 2.8.1
+   Version: 2.9.0
    Status: Production Road-Test Candidate
    Sprint: Google Review Quick Action
    Purpose:
@@ -9,6 +9,10 @@
    chooses Ready for Review. Client and reporting period are inferred from
    source metadata when the evidence supports them. The operator must explicitly
    choose the durable route before the reviewed finding can be saved to D1.
+
+   Changes — 2.9.0:
+   - Extends the original Quick Action to count the quantity stated in a genuine Google review notification.
+   - Removes the manual ledger and extra sign-in from Morning Command; existing data remains untouched.
 
    Changes — 2.8.1:
    - Restricts multiple-review actions to genuine notification subjects with Google source evidence.
@@ -118,7 +122,7 @@
 (() => {
   "use strict";
 
-  const FILE_VERSION = "2.8.1";
+  const FILE_VERSION = "2.9.0";
   const WORKER_URL =
     "https://gcm-business-intelligence-worker.globalconceptsmediallc.workers.dev/";
   const QUEUE_ACTION = "get-email-intake-queue";
@@ -369,15 +373,18 @@
   function parseGoogleReview(record) {
     const subject = String(record?.subject || "");
     const body = String(record?.bodyText || "");
+    const count = reviewCountFromNotification(subject,body,record?.sender?.address);
+    if (!count) return null;
     const subjectMatch = subject.match(/^(.+?)\s+left a review for\s+(.+)$/i);
-
-    if (!subjectMatch) return null;
+    const digestMatch = subject.match(/^(.+?),\s*you got \d+ new reviews?$/i);
+    const isDigest = Boolean(digestMatch);
 
     const ratingMatch = body.match(/new\s+([1-5])-star review/i);
-    const rating = Number(ratingMatch?.[1] || 0);
+    const rating = isDigest ? 0 : Number(ratingMatch?.[1] || 0);
     const replyMatch =
       body.match(/\[Reply to review\]\((https?:\/\/[^)\s]+)\)/i) ||
-      body.match(/(https?:\/\/business\.google\.com\/[^\s)]+)/i);
+      body.match(/(https?:\/\/business\.google\.com\/[^\s)>]+)/i);
+    const digestLink = body.match(/(https:\/\/business\.google\.com\/[^\s<>)]+\/reviews(?:\?[^\s<>)]+)?)(?=[\s<>)]|$)/i);
 
     const dateValue = String(record?.sourceDate || record?.receivedAt || "");
     const directDateMatch = dateValue.match(/^(\d{4})-(\d{2})/);
@@ -392,15 +399,17 @@
           .format(new Date(`${reviewMonth}-01T00:00:00Z`))
       : "Review month";
 
-    const reviewer = subjectMatch[1].trim();
-    const business = subjectMatch[2].trim();
-    const reviewText = extractGoogleReviewText(body, reviewer);
+    const reviewer = isDigest ? "" : subjectMatch[1].trim();
+    const business = isDigest ? digestMatch[1].trim() : subjectMatch[2].trim();
+    const reviewText = isDigest ? "" : extractGoogleReviewText(body, reviewer);
 
     return {
       reviewer,
       business,
       rating,
-      replyUrl:replyMatch?.[1] || "",
+      count,
+      isDigest,
+      replyUrl:isDigest ? (digestLink?.[1] || replyMatch?.[1] || "") : (replyMatch?.[1] || ""),
       reviewText,
       reviewMonth,
       reviewMonthLabel
@@ -438,7 +447,8 @@
 
     const inferredClientId = inferClientId(record);
     const stars = review.rating > 0 ? "★".repeat(review.rating) : "Google review";
-    const suggestedResponse = buildGoogleReviewSuggestedResponse(review);
+    const suggestedResponse = review.isDigest ? "" : buildGoogleReviewSuggestedResponse(review);
+    const countLabel = review.isDigest ? "Mark Responded & Count "+review.count+" Reviews" : "Mark Responded & Count Review";
 
     article.innerHTML = `
       <div class="gcm-signal-row">
@@ -449,7 +459,7 @@
       </div>
       <div class="gcm-review-panel" data-gcm-review-panel hidden>
         <div class="gcm-review-context">
-          <span>Google Business Profile review</span>
+          <span>Google Business Profile ${review.isDigest ? "review notification" : "review"}</span>
           <span>·</span>
           <span>${escapeHtml(formatReceivedAt(record?.receivedAt))}</span>
         </div>
@@ -464,8 +474,8 @@
 
           <div class="gcm-review-quick-summary">
             <div class="gcm-review-quick-card">
-              <p class="gcm-review-quick-kicker">New review</p>
-              <p class="gcm-review-quick-value">${escapeHtml(stars)} · ${escapeHtml(review.reviewer)}</p>
+              <p class="gcm-review-quick-kicker">${review.isDigest ? "New reviews" : "New review"}</p>
+              <p class="gcm-review-quick-value">${review.isDigest ? escapeHtml(review.count+" reviews") : escapeHtml(stars)+" · "+escapeHtml(review.reviewer)}</p>
               <p class="gcm-review-quick-note">${escapeHtml(review.business)} · ${escapeHtml(review.reviewMonthLabel)}</p>
             </div>
             <div class="gcm-review-quick-card">
@@ -475,23 +485,22 @@
             </div>
           </div>
 
-          <label class="gcm-review-field">
-            <span class="gcm-review-label">Suggested response</span>
-            <textarea class="gcm-review-textarea" data-gcm-review-response>${escapeHtml(suggestedResponse)}</textarea>
-          </label>
+          ${review.isDigest
+            ? '<p class="gcm-review-quick-note">Open the Google reviews and reply there. The count button records all '+escapeHtml(review.count)+' reviews in this notification at once.</p>'
+            : '<label class="gcm-review-field"><span class="gcm-review-label">Suggested response</span><textarea class="gcm-review-textarea" data-gcm-review-response>'+escapeHtml(suggestedResponse)+'</textarea></label>'}
 
           <div class="gcm-review-actions">
             ${review.replyUrl
-              ? `<a class="gcm-review-reply" href="${escapeHtml(review.replyUrl)}" target="_blank" rel="noopener">Open Review</a>`
+              ? `<a class="gcm-review-reply" href="${escapeHtml(review.replyUrl)}" target="_blank" rel="noopener">${review.isDigest ? "Open Reviews" : "Open Review"}</a>`
               : ""}
             <button class="gcm-review-count-button" type="button" data-gcm-count-review>
-              Mark Responded &amp; Count Review
+              ${review.isDigest ? escapeHtml(countLabel) : "Mark Responded &amp; Count Review"}
             </button>
             <button class="gcm-review-full-button" type="button" data-gcm-full-review>
               Use Full Review
             </button>
             <span class="gcm-review-status" data-gcm-review-status>
-              Use the suggested response, open the review, post it, then count the review. No Finding, Communication, Investigation, Work Item, or Proof record will be created.
+              ${review.isDigest ? "Reply to the reviews in Google, then count them together." : "Use the suggested response, open the review, post it, then count the review."} No Finding, Communication, Investigation, Work Item, or Proof record will be created.
             </span>
           </div>
         </div>
@@ -506,7 +515,7 @@
     ready?.addEventListener("click", async () => {
       panel.hidden = false;
       ready.hidden = true;
-      setStatus("Routine Google review: use the suggested response, open the review, post it, then count it for the client month.");
+      setStatus(review.isDigest ? "Google review notification: reply in Google, then count all "+review.count+" reviews together." : "Routine Google review: use the suggested response, open the review, post it, then count it for the client month.");
       article.querySelector("[data-gcm-review-client]")?.focus();
       await loadGoogleReviewMonthCount(article, review);
     });
@@ -523,7 +532,6 @@
       replacement.querySelector("[data-gcm-ready-review]")?.click();
     });
 
-    attachMultipleReviewAction(article, record);
     return article;
   }
 
@@ -575,7 +583,8 @@
         workspaceKey:"gcm",
         intakeId,
         clientId,
-        reviewMonth:review.reviewMonth
+        reviewMonth:review.reviewMonth,
+        expectedReviewCount:review.count
       });
 
       if (
@@ -593,14 +602,14 @@
       const monthLabel = review.reviewMonthLabel || result?.reviewMonth || "this month";
       const gmailCleanup = await cleanupProcessedIntake(intakeId);
       const successMessage =
-        `${result?.clientName || "Client"} — ${monthLabel} reviews recorded: ${Number(result?.monthlyCount || 0)}. Review counted and intake closed.${gmailCleanupMessage(gmailCleanup)}`;
+        `${result?.clientName || "Client"} — ${monthLabel} reviews recorded: ${Number(result?.monthlyCount || 0)}. ${result.duplicate ? "Already counted; no duplicate added." : (Number(result.reviewCount||review.count)+" review(s) counted.")} Intake closed.${gmailCleanupMessage(gmailCleanup)}`;
 
       await refreshQueue({preserveStatus:true});
       setStatus(successMessage);
     } catch (error) {
       busy = false;
       button.disabled = false;
-      button.textContent = "Mark Responded & Count Review";
+      button.textContent = review.isDigest ? "Mark Responded & Count "+review.count+" Reviews" : "Mark Responded & Count Review";
       if (status) status.textContent = `Review quick action failed: ${error.message}`;
       setStatus(`Review quick action failed: ${error.message}`);
     }
@@ -719,7 +728,6 @@
     replyGmail?.addEventListener("click", () => prepareGmailReply(article, replyGmail, record));
     noAction?.addEventListener("click", () => handleNoAction(article, noAction));
 
-    if (!options.forceStandard) attachMultipleReviewAction(article, record);
     return article;
   }
 
@@ -1154,47 +1162,6 @@
   }
 
 
-  // Individual Google review ledger. New detailed reads/writes use the existing
-  // signed GCM OS operator session; the old single-review action remains unchanged.
-  const REVIEW_SESSION_KEY = "gcm-social-publishing-session";
-  let reviewLedger = null;
-  let ledgerSequence = 0;
-  function consumeReviewSession() {
-    const params = new URLSearchParams(location.hash.replace(/^#/,""));
-    const token = params.get("gcm_os_session");
-    if (!token) return;
-    try { sessionStorage.setItem(REVIEW_SESSION_KEY,token); } catch {}
-    params.delete("gcm_os_session");
-    history.replaceState(null,"",location.pathname+location.search+(params.size?"#"+params.toString():""));
-  }
-  function reviewToken() {
-    try { return sessionStorage.getItem(REVIEW_SESSION_KEY)||""; } catch { return ""; }
-  }
-  function signInForReviews() {
-    const back = location.origin+location.pathname+location.search;
-    location.href = WORKER_URL+"auth/google?os_login=1&return_to="+encodeURIComponent(back);
-  }
-  async function reviewApi(operation, payload={}) {
-    if (!reviewToken()) throw Error("Secure Google operator sign-in is required.");
-    const response=await fetch(WORKER_URL,{
-      method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+reviewToken()},
-      body:JSON.stringify({action:GOOGLE_REVIEW_ACTION,operation,workspaceKey:"gcm",...payload})
-    });
-    const data=await response.json().catch(()=>({}));
-    if (response.status===401) {
-      try { sessionStorage.removeItem(REVIEW_SESSION_KEY); } catch {}
-      throw Error("Sign in securely to GCM OS, then reopen the review source.");
-    }
-    if (!response.ok || data.ok!==true) throw Error(data.error||"Review operation could not be confirmed.");
-    return data;
-  }
-  function reviewButton(label, handler, primary=false) {
-    const button=document.createElement("button");
-    button.type="button";button.textContent=label;
-    button.className=primary?"gcm-review-save":"gcm-review-secondary";
-    button.addEventListener("click",handler);
-    return button;
-  }
   function isGoogleReviewNotification(subjectValue,bodyValue,senderValue) {
     const subject=String(subjectValue??"").trim();
     const body=String(bodyValue??"");
@@ -1211,240 +1178,15 @@
       /\b(?:reply to (?:your reviews?|review)|see all reviews)\b/i.test(body);
     return googleSender || googleReviewAction;
   }
-  function isGoogleReviewSource(record) {
-    return isGoogleReviewNotification(record?.subject,record?.bodyText,record?.sender?.address);
-  }
-  function attachMultipleReviewAction(article,record) {
-    if (!isGoogleReviewSource(record)) return;
-    const button=reviewButton("Log Multiple Reviews",()=>{
-      if (article.querySelector("[data-review-batch-editor]")) return;
-      const previous=article.querySelector("[data-gcm-review-panel]");
-      if (previous) previous.hidden=true;
-      article.appendChild(buildReviewBatchEditor(record, inferClientId(record), false, article));
-      button.disabled=true;
-    });
-    article.querySelector(".gcm-signal-row")?.appendChild(button);
-  }
-  const reviewStatusOptions =
-    '<option value="unverified">Publication unverified</option>'+
-    '<option value="pending">Response still needed</option>'+
-    '<option value="published">Published — I verified the reply</option>';
-  function reviewEntry(rows,initial={}) {
-    const field=document.createElement("div");
-    field.className="gcm-review-quick-card";
-    field.setAttribute("data-individual-review","");
-    field.innerHTML='<div class="gcm-review-grid">'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Reviewer *</span><input class="gcm-review-input" data-r-name maxlength="200" required></label>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Rating *</span><select class="gcm-review-select" data-r-rating required><option value="">Choose rating</option>'+
-      [5,4,3,2,1].map(n=>'<option value="'+n+'">'+n+' star'+(n===1?'':'s')+'</option>').join("")+'</select></label>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Actual review date (if known)</span><input class="gcm-review-input" type="date" data-r-date></label>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Response status</span><select class="gcm-review-select" data-r-status>'+reviewStatusOptions+'</select></label>'+
-      '<label class="gcm-review-field gcm-review-wide"><span class="gcm-review-label">Exact review text (blank for rating-only review)</span><textarea class="gcm-review-textarea" data-r-text maxlength="12000"></textarea></label>'+
-      '<label class="gcm-review-field gcm-review-wide"><span class="gcm-review-label">Google review ID (optional, if known)</span><input class="gcm-review-input" data-r-id maxlength="500"></label></div>';
-    field.querySelector("[data-r-name]").value=initial.reviewer||"";
-    field.querySelector("[data-r-rating]").value=initial.rating||"";
-    const remove=reviewButton("Remove review",()=>{
-      if(rows.children.length>1)field.remove();
-    });
-    field.appendChild(remove);rows.appendChild(field);
-  }
-  function buildReviewBatchEditor(record,clientId,historical,article=null) {
-    const panel=document.createElement("div");
-    panel.className="gcm-review-panel";panel.setAttribute("data-review-batch-editor","");
-    panel.innerHTML='<h3>Log Multiple Reviews</h3>'+
-      '<p class="gcm-review-route-note">One retained source email; one record per confirmed review. Enter the facts exactly as shown. If the actual review date is unknown, the notification month is used and labeled. A reply is not published until you verify it on Google.</p>'+
-      '<div class="gcm-review-actions" data-review-login></div>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Client *</span><select class="gcm-review-select" data-b-client>'+buildClientOptions(clientId)+'</select></label>'+
-      '<details class="gcm-review-source" open><summary>Original source — '+escapeHtml(record?.subject||"Review notification")+'</summary><pre class="gcm-review-body">'+escapeHtml(record?.bodyText||"No source text is available.")+'</pre></details>'+
-      '<p class="gcm-review-route-note">Source #'+escapeHtml(record?.id)+' · '+escapeHtml(formatReceivedAt(record?.sourceDate||record?.receivedAt))+'</p>'+
-      '<div data-b-rows class="gcm-review-quick"></div>'+
-      '<div class="gcm-review-actions" data-b-add></div>'+
-      '<details class="gcm-review-source"><summary>Optional: verified Google Business Profile snapshot</summary>'+
-      '<div class="gcm-review-panel gcm-review-grid">'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Published Google review total</span><input class="gcm-review-input" type="number" min="0" step="1" data-b-total></label>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Published Google overall rating</span><input class="gcm-review-input" type="number" min="1" max="5" step="0.1" data-b-rating></label>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Date observed on Google</span><input class="gcm-review-input" type="date" data-b-observed></label>'+
-      '<p class="gcm-review-route-note">This is a separate observed total, never calculated by adding the new reviews.</p></div></details>'+
-      '<label class="gcm-review-field"><span><input type="checkbox" data-b-confirm> I verified the client, distinct review entries and any published response against the source / Google.</span></label>'+
-      '<div class="gcm-review-actions" data-b-actions></div><p role="status" class="gcm-review-status" data-b-status></p>';
-    const rows=panel.querySelector("[data-b-rows]");
-    const parsed=parseGoogleReview(record);
-    reviewEntry(rows,parsed?{reviewer:parsed.reviewer,rating:parsed.rating||""}:{});
-    reviewEntry(rows);
-    panel.querySelector("[data-b-add]").appendChild(reviewButton("Add another review",()=>{
-      if(rows.children.length<20) reviewEntry(rows);
-    }));
-    const login=panel.querySelector("[data-review-login]");
-    login.appendChild(reviewButton(reviewToken()?"Google operator session available":"Secure Google Sign-In",signInForReviews));
-    const client=panel.querySelector("[data-b-client]");
-    if(historical)client.disabled=true;
-    const status=panel.querySelector("[data-b-status]");
-    if(historical)status.textContent="This source was previously counted as one notification. Confirm every distinct review; the historical source remains unchanged.";
-    const save=reviewButton("Save reviews & close intake",async()=>{
-      if(busy||save.disabled)return;
-      if(!panel.querySelector("[data-b-confirm]").checked){status.textContent="Confirm the source and entries before saving.";return;}
-      const selected=Number(client.value);
-      if(!selected){status.textContent="Choose the correct client.";return;}
-      const reviews=[...rows.children].map(row=>({
-        reviewer:row.querySelector("[data-r-name]").value,
-        rating:row.querySelector("[data-r-rating]").value,
-        reviewDate:row.querySelector("[data-r-date]").value,
-        reviewText:row.querySelector("[data-r-text]").value,
-        responseStatus:row.querySelector("[data-r-status]").value,
-        platformReviewId:row.querySelector("[data-r-id]").value
-      }));
-      if(reviews.some(r=>!r.reviewer.trim()||!r.rating)){status.textContent="Complete every reviewer and rating, or remove an unused row.";return;}
-      const total=panel.querySelector("[data-b-total]").value;
-      const rating=panel.querySelector("[data-b-rating]").value;
-      const observedOn=panel.querySelector("[data-b-observed]").value;
-      const profileSnapshot=total||rating||observedOn?{total,rating,observedOn}:null;
-      busy=true;save.disabled=true;
-      try {
-        const result=await reviewApi("log_reviews",{intakeId:Number(record.id),clientId:selected,
-          confirmSource:true,reviews,profileSnapshot});
-        if(result.evidenceRetained!==true||!Array.isArray(result.reviews)||result.findingCreated!==false||
-          result.communicationCreated!==false||result.activityRecordCreated!==false||
-          result.investigationCreated!==false||result.workItemCreated!==false)
-          throw Error("Review save readback could not be verified.");
-        const resultText=(result.duplicate?"Source already logged. ":result.newlyRecorded+" new individual review(s) recorded. ")+
-          result.reviews.length+" distinct review(s) linked to source #"+result.intakeId+". "+
-          (result.months||[]).map(m=>m.reviewMonth+": "+m.individualCount+" individual + "+m.legacyCount+" legacy").join(" · ");
-        status.textContent=resultText;
-        if(!historical){
-          const cleanup=await cleanupProcessedIntake(Number(record.id));
-          busy=false;
-          await refreshQueue({preserveStatus:true});
-          setStatus(resultText+gmailCleanupMessage(cleanup));
-        }else{
-          busy=false;setStatus(resultText);
-          panel.querySelectorAll("input,select,textarea,button").forEach(node=>node.disabled=true);
-        }
-        if(reviewLedger&&!reviewLedger.hidden) {
-          const filters=reviewLedger.querySelector("[data-ledger-client]");
-          filters.value=String(selected);
-          if(result.months?.length)reviewLedger.querySelector("[data-ledger-month]").value=result.months[0].reviewMonth;
-          await loadReviewLedger();
-        }
-      }catch(error){status.textContent=error.message;save.disabled=false;busy=false;}
-    },true);
-    panel.querySelector("[data-b-actions]").appendChild(save);
-    panel.querySelector("[data-b-actions]").appendChild(reviewButton("Cancel",()=>{
-      panel.remove();
-      if(article) {
-        const trigger=[...article.querySelectorAll("button")].find(b=>b.textContent==="Log Multiple Reviews");
-        if(trigger)trigger.disabled=false;
-      }
-    }));
-    return panel;
-  }
-  function installReviewLedger() {
-    if(reviewLedger||!preview?.parentNode)return;
-    consumeReviewSession();
-    const panel=document.createElement("section");
-    panel.className="gcm-review-panel";
-    panel.innerHTML='<h3>Google Review Ledger</h3><p class="gcm-review-route-note">Client reputation and outstanding replies. Legacy notification counts are shown separately from individually recorded reviews.</p>'+
-      '<div class="gcm-review-actions" data-ledger-actions></div>'+
-      '<div class="gcm-review-grid"><label class="gcm-review-field"><span class="gcm-review-label">Client</span><select class="gcm-review-select" data-ledger-client><option value="">Choose client…</option></select></label>'+
-      '<label class="gcm-review-field"><span class="gcm-review-label">Reporting month</span><input class="gcm-review-input" type="month" data-ledger-month></label></div>'+
-      '<label><input type="checkbox" data-ledger-outstanding> Outstanding responses across all months</label>'+
-      '<p role="status" class="gcm-review-status" data-ledger-status></p>'+
-      '<div data-ledger-results class="gcm-review-quick"></div><div data-ledger-recovery></div>';
-    panel.querySelector("[data-ledger-month]").value=new Date().toISOString().slice(0,7);
-    panel.hidden=true;
-    const controls=panel.querySelector("[data-ledger-actions]");
-    controls.appendChild(reviewButton("Secure Google Sign-In",signInForReviews));
-    controls.appendChild(reviewButton("Load reputation",()=>loadReviewLedger(),true));
-    controls.appendChild(reviewButton("Recover previously counted review email",()=>loadLegacyReviewSources()));
-    for(const selector of ["[data-ledger-client]","[data-ledger-month]","[data-ledger-outstanding]"]){
-      panel.querySelector(selector).addEventListener("change",()=>{
-        ledgerSequence++;panel.querySelector("[data-ledger-results]").replaceChildren();
-        panel.querySelector("[data-ledger-recovery]").replaceChildren();
-        panel.querySelector("[data-ledger-status]").textContent="Load reputation for the selected filters.";
-      });
-    }
-    preview.parentNode.insertBefore(panel,preview.nextSibling);
-    reviewLedger=panel;
-    const action=reviewButton("Review Ledger",async()=>{
-      panel.hidden=!panel.hidden;
-      if(panel.hidden)return;
-      const select=panel.querySelector("[data-ledger-client]");
-      const previous=select.value;
-      try{if(!clientDirectory.length)await loadClientDirectory();select.innerHTML=buildClientOptions(previous);}
-      catch(error){panel.querySelector("[data-ledger-status]").textContent=error.message;}
-    });
-    document.querySelector(".morning-command-actions")?.appendChild(action);
-  }
-  function ledgerFilters() {
-    return {clientId:Number(reviewLedger.querySelector("[data-ledger-client]").value),
-      reviewMonth:reviewLedger.querySelector("[data-ledger-month]").value,
-      outstandingOnly:reviewLedger.querySelector("[data-ledger-outstanding]").checked};
-  }
-  async function loadReviewLedger(offset=0) {
-    if(!reviewLedger)return;
-    const selected=ledgerFilters(),status=reviewLedger.querySelector("[data-ledger-status]");
-    if(!selected.clientId||!selected.reviewMonth){status.textContent="Choose a client and reporting month.";return;}
-    const target=reviewLedger.querySelector("[data-ledger-results]");
-    const ticket=++ledgerSequence;
-    status.textContent="Loading client review records…";
-    try{
-      const result=await reviewApi("list_reviews",{...selected,offset});
-      if(ticket!==ledgerSequence)return;
-      const summary=result.summary;
-      if(!offset) {
-        target.replaceChildren();
-        const card=document.createElement("div");card.className="gcm-review-quick-card";
-        card.innerHTML='<strong>'+escapeHtml(summary.reviewMonth)+' reputation</strong><p>'+
-          escapeHtml(summary.individualCount)+' individual reviews · '+escapeHtml(summary.legacyCount)+' legacy notification counts · '+escapeHtml(summary.monthlyCount)+' combined recorded count</p>'+
-          '<p>Individual average: '+(summary.averageRating==null?"—":escapeHtml(summary.averageRating.toFixed(2)))+
-          ' · Verified replies: '+escapeHtml(summary.publishedCount)+' · Outstanding this month: '+escapeHtml(summary.pendingCount+summary.unverifiedCount)+
-          ' · Outstanding all months: '+escapeHtml(summary.outstandingAllMonths)+'</p>'+
-          '<p>'+escapeHtml(summary.notificationDatedCount)+' individual review(s) use notification month because actual review date is unknown.</p>'+
-          '<p>Google Business Profile: '+(summary.profileSnapshot?escapeHtml(summary.profileSnapshot.total)+' reviews · '+escapeHtml(summary.profileSnapshot.rating)+' stars · observed '+escapeHtml(summary.profileSnapshot.observedOn):"No verified snapshot stored")+'</p>'+
-          '<p class="gcm-review-route-note">Legacy counts represent emails, not independently verified individual reviews.</p>';
-        target.appendChild(card);
-      }
-      for(const row of result.reviews){
-        const card=document.createElement("div");card.className="gcm-review-quick-card";
-        card.innerHTML='<strong>'+escapeHtml(row.reviewer)+' · '+escapeHtml(row.rating)+' stars</strong><p>'+
-          escapeHtml(row.review_date||row.review_month+" (notification month)")+' · source #'+escapeHtml(row.source_intake_id)+'</p>'+
-          '<p style="white-space:pre-wrap">'+escapeHtml(row.review_text||"(Rating only / no text)")+'</p>'+
-          '<label class="gcm-review-field"><span class="gcm-review-label">Response status</span><select class="gcm-review-select">'+reviewStatusOptions+'</select></label>'+
-          (row.response_verified_at?'<p>Publication verified '+escapeHtml(row.response_verified_at)+' UTC</p>':"");
-        const control=card.querySelector("select");control.value=row.response_status;
-        const save=reviewButton("Update response status",async()=>{
-          if(control.value==="published"&&!window.confirm("Have you verified that this specific reply is published on Google?"))return;
-          save.disabled=true;
-          try{await reviewApi("update_review_response",{clientId:selected.clientId,reviewId:row.id,responseStatus:control.value,confirmPublished:control.value==="published"});
-            await loadReviewLedger();}
-          catch(error){status.textContent=error.message;save.disabled=false;}
-        });
-        card.appendChild(save);target.appendChild(card);
-      }
-      if(result.hasMore){
-        const more=reviewButton("Load more reviews",()=>{more.remove();loadReviewLedger(offset+100);});
-        target.appendChild(more);
-      }
-      status.textContent=result.reviews.length?"Review records loaded.":"No individual reviews match these filters.";
-    }catch(error){if(ticket===ledgerSequence)status.textContent=error.message;}
-  }
-  async function loadLegacyReviewSources(){
-    const selected=ledgerFilters(),status=reviewLedger.querySelector("[data-ledger-status]");
-    const target=reviewLedger.querySelector("[data-ledger-recovery]");
-    if(!selected.clientId||!selected.reviewMonth){status.textContent="Choose a client and month to recover a legacy source.";return;}
-    target.replaceChildren();
-    try{
-      const result=await reviewApi("list_legacy_review_sources",selected);
-      if(JSON.stringify(ledgerFilters())!==JSON.stringify(selected))return;
-      if(!result.sources.length){status.textContent="No unreconciled legacy review sources in that month.";return;}
-      const label=document.createElement("p");label.textContent="Select the original review notification. Nothing is changed until you confirm the individual entries.";target.appendChild(label);
-      for(const source of result.sources)target.appendChild(reviewButton("#"+source.id+" · "+source.subject,async()=>{
-        try{
-          const data=await reviewApi("get_review_source",{clientId:selected.clientId,intakeId:source.id});
-          if(JSON.stringify(ledgerFilters())!==JSON.stringify(selected))return;
-          target.replaceChildren(buildReviewBatchEditor(data.source,selected.clientId,true));
-        }catch(error){status.textContent=error.message;}
-      }));
-    }catch(error){status.textContent=error.message;}
+  function reviewCountFromNotification(subjectValue,bodyValue,senderValue) {
+    const subject=String(subjectValue??"").trim();
+    if (/^(?:re|fw|fwd):/i.test(subject)) return 0;
+    // Keep the original single-review subject contract.
+    if (/^[^\r\n]+?\s+left a review for\s+[^\r\n]+$/i.test(subject)) return 1;
+    const match=subject.match(/^[^\r\n]+,\s*you got (\d+) new reviews?$/i);
+    if(!match || !isGoogleReviewNotification(subject,bodyValue,senderValue)) return 0;
+    const count=Number(match[1]);
+    return Number.isSafeInteger(count)&&count>=1&&count<=1000?count:0;
   }
 
   function install() {
@@ -1464,7 +1206,6 @@
     }
 
     hideReconnectButton();
-    installReviewLedger();
 
     const title = document.getElementById("morning-command-title");
     if (title) {
