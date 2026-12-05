@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/gmailIntakeSync.test.js
-   Version: 1.3.0
+   Version: 1.3.1
    Status: Regression Test
    Purpose:
    Lock live Gmail Inbox ↔ Universal Intake reconciliation.
@@ -42,7 +42,7 @@ assert.match(route,/trashGmailMessage/);
 assert.match(route,/internetMessageId/);
 assert.doesNotMatch(route,/\?,NULL,\'gmail_live_sync\',\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,/);
 
-assert.match(ui,/Version: 2\.7\.0/);
+assert.match(ui,/Version: 2\.8\.0/);
 assert.match(ui,/sync-gmail-intake/);
 assert.match(route,/operation === "scan_page"/);
 assert.match(route,/operation === "trash_batch"/);

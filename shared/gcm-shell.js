@@ -1,11 +1,13 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: shared/gcm-shell.js
-   Version: 2.0.66
+   Version: 2.0.67
    Status: Production Road-Test Candidate
    Purpose: Shared internal GCM OS application shell foundation.
    Source: gcm-shell.js 2.0.62 production navigation
    Sprint: Morning Command — Universal Email Intake No-Action Routing
+   Changes in 2.0.67:
+   - Loads the individual Google review ledger with Today intake v2.8.0.
    Change:
    - Retires the obsolete Communications workspace from shared navigation.
    - Incoming email/report intake remains owned by Today / Universal Email Intake.
@@ -39,7 +41,7 @@
 (() => {
   "use strict";
 
-  const SHELL_VERSION = "2.0.66";
+  const SHELL_VERSION = "2.0.67";
   const WORKER_ENDPOINT =
     "https://gcm-business-intelligence-worker.globalconceptsmediallc.workers.dev/";
   const MISSION_CONTROL_ACTION = "get-mission-control";
@@ -302,7 +304,7 @@
 
     if (/\/today\.html$/i.test(path)) {
       appendScript(
-        "shared/today-email-intake.js?v=2.7.0",
+        "shared/today-email-intake.js?v=2.8.0",
         "data-gcm-today-email-intake"
       );
     }
