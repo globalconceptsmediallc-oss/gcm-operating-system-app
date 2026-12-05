@@ -1,12 +1,15 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: today.html
-   Version: 3.6.15
+   Version: 3.6.16
    Status: Production Candidate
    Source: Production today.html 3.6.8
    Sprint: Today — Operator Copy Cleanup
    Purpose: Preserve the locked Today workflow and production logic while removing
             non-operational explanatory copy from the operator interface.
+
+   Changes in 3.6.16:
+   - Loads shell 2.0.68 with corrected review-source detection.
 
    Changes in 3.6.15:
    - Refreshes the shared shell cache key for the Google review ledger.
@@ -2204,7 +2207,7 @@
 <div aria-hidden="true" hidden="" id="mission-control-state-values"><span id="prospect-count">0</span><span id="attention-count">0</span><span id="open-task-count">0</span><span id="proof-count">0</span><span id="media-pulse-count">0</span></div></div>
 </main>
 </div>
-<script src="shared/gcm-shell.js?v=2.0.67"></script>
+<script src="shared/gcm-shell.js?v=2.0.68"></script>
 <script src="shared/promotion-launch-evidence.js?v=1.0.0"></script>
 <script>
     (() => {
@@ -4257,7 +4260,7 @@
         renderDashboard(data);
       });
 
-      const TODAY_VERSION = "3.6.15";
+      const TODAY_VERSION = "3.6.16";
       if (!window.GCMOShell) {
         console.error(`Today ${TODAY_VERSION}: shared/gcm-shell.js did not load.`);
       } else {

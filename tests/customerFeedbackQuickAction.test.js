@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/customerFeedbackQuickAction.test.js
-   Version: 1.0.1
+   Version: 1.0.2
    Status: Regression Test
    Purpose: Lock the compact customer-feedback quick-action UI and its no-downstream-write boundary.
    ========================================================= */
@@ -23,7 +23,7 @@ assert.match(route,/activityRecordCreated:false/);
 assert.match(route,/investigationCreated:false/);
 assert.match(route,/workItemCreated:false/);
 
-assert.match(ui,/Version: 2\.8\.0/);
+assert.match(ui,/Version: 2\.8\.1/);
 assert.match(ui,/data-gcm-review-response/);
 assert.match(ui,/buildGoogleReviewSuggestedResponse/);
 assert.match(ui,/Open Review/);

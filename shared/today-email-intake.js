@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: shared/today-email-intake.js
-   Version: 2.8.0
+   Version: 2.8.1
    Status: Production Road-Test Candidate
    Sprint: Google Review Quick Action
    Purpose:
@@ -9,6 +9,10 @@
    chooses Ready for Review. Client and reporting period are inferred from
    source metadata when the evidence supports them. The operator must explicitly
    choose the durable route before the reviewed finding can be saved to D1.
+
+   Changes — 2.8.1:
+   - Restricts multiple-review actions to genuine notification subjects with Google source evidence.
+   - GitHub pull-request titles and generic review mentions stay in normal intake.
 
    Changes — 2.8.0:
    - Adds Log Multiple Reviews and a client-scoped review ledger with secure operator sign-in.
@@ -114,7 +118,7 @@
 (() => {
   "use strict";
 
-  const FILE_VERSION = "2.8.0";
+  const FILE_VERSION = "2.8.1";
   const WORKER_URL =
     "https://gcm-business-intelligence-worker.globalconceptsmediallc.workers.dev/";
   const QUEUE_ACTION = "get-email-intake-queue";
@@ -1191,11 +1195,24 @@
     button.addEventListener("click",handler);
     return button;
   }
+  function isGoogleReviewNotification(subjectValue,bodyValue,senderValue) {
+    const subject=String(subjectValue??"").trim();
+    const body=String(bodyValue??"");
+    const sender=String(senderValue??"").trim();
+    // Match the actual Google notification subject, not mentions of "Google review"
+    // in project names, SEO reports, pull requests or quoted correspondence.
+    const notificationSubject=/^[^\r\n]+,\s*you got \d+ new reviews?$/i.test(subject) ||
+      /^[^\r\n]+?\s+left a review for\s+[^\r\n]+$/i.test(subject);
+    if(!notificationSubject || /^(?:re|fw|fwd):/i.test(subject))return false;
+    const googleSender=/(?:^|[<\s])[^<>\s@]+@(?:[a-z0-9-]+\.)*google\.com>?$/i.test(sender);
+    // Some retained notifications lack sender metadata. Require both the exact
+    // notification subject and Google's dedicated review-action template in that case.
+    const googleReviewAction=/https:\/\/business\.google\.com\/[^\s<>)]+\/reviews(?:[/?#)\s]|$)/i.test(body) &&
+      /\b(?:reply to (?:your reviews?|review)|see all reviews)\b/i.test(body);
+    return googleSender || googleReviewAction;
+  }
   function isGoogleReviewSource(record) {
-    const source=String(record?.subject||"")+"\n"+String(record?.bodyText||"");
-    return /review/i.test(source) &&
-      (/(@|\.)google\.com$/i.test(String(record?.sender?.address||"")) ||
-       /business\.google\.com|google\.com\/maps|google business profile|google reviews?/i.test(source));
+    return isGoogleReviewNotification(record?.subject,record?.bodyText,record?.sender?.address);
   }
   function attachMultipleReviewAction(article,record) {
     if (!isGoogleReviewSource(record)) return;
