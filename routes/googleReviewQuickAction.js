@@ -1,26 +1,48 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/googleReviewQuickAction.js
-   Version: 1.1.1
+   Version: 1.2.0
    Status: Production Road-Test Candidate
    Sprint: Google Review Quick Action
    Purpose:
    Handle routine Google Business Profile review notifications without sending
    them through the full Finding / Communication / Investigation / Work flow.
    The source email remains durable evidence in email_intake. The only business
-   metric for the legacy action remains a monthly count. Structured individual
-   reviews use an authenticated ledger and retain one source per batch.
+   metric is the monthly number of reviews, not notifications. Count is derived
+   from the retained source email; old counts and detailed records stay intact.
    ========================================================= */
 
 import { ACTIONS, VERSION } from "../shared/config.js";
 import { getDatabase } from "../shared/database.js";
 import { jsonResponse, logWorkerError, safeErrorMessage } from "../shared/http.js";
 
-import { REVIEW_RECORD_OPERATIONS, handleReviewRecords, readReputationSummary } from "./googleReviewRecords.js";
+import { REVIEW_RECORD_OPERATIONS, handleReviewRecords, readReputationSummary, isGoogleReviewNotification } from "./googleReviewRecords.js";
 
-export const GOOGLE_REVIEW_QUICK_ACTION_VERSION = "1.1.1";
+export const GOOGLE_REVIEW_QUICK_ACTION_VERSION = "1.2.0";
 
 const CLASSIFICATION_SOURCE = "google_review_quick_action";
+
+export function reviewCountFromNotification(subjectValue,bodyValue,senderValue) {
+  const subject=String(subjectValue??"").trim();
+  if (/^(?:re|fw|fwd):/i.test(subject)) return 0;
+  // Keep the original single-review subject contract.
+  if (/^[^\r\n]+?\s+left a review for\s+[^\r\n]+$/i.test(subject)) return 1;
+  const match=subject.match(/^[^\r\n]+,\s*you got (\d+) new reviews?$/i);
+  if(!match || !isGoogleReviewNotification(subject,bodyValue,senderValue)) return 0;
+  const count=Number(match[1]);
+  return Number.isSafeInteger(count)&&count>=1&&count<=1000?count:0;
+}
+
+function storedReviewCount(intake) {
+  try {
+    const value=JSON.parse(intake.classification_json||"{}").reviewCount;
+    return Number.isSafeInteger(value)&&value>=1&&value<=1000?value:1;
+  } catch { return 1; }
+}
+function storedReviewMonth(intake) {
+  try {return normalizeMonth(JSON.parse(intake.classification_json||"{}").reviewMonth);}
+  catch {return "";}
+}
 
 export async function handleGoogleReviewQuickAction(body, env, requestId, request) {
   const db = getDatabase(env);
@@ -132,10 +154,15 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
       },404);
     }
 
+    if (intake.client_id != null && Number(intake.client_id) !== clientId) {
+      return jsonResponse({ok:false,requestId,action:ACTIONS.GOOGLE_REVIEW_QUICK_ACTION,
+        error:"This notification is already associated with a different client."},409);
+    }
     const reviewMonth =
-      normalizeMonth(body?.reviewMonth) ||
+      (intake.processing_status === "processed" ? storedReviewMonth(intake) : "") ||
       monthFromDate(intake.source_date) ||
-      monthFromDate(intake.received_at);
+      monthFromDate(intake.received_at) ||
+      normalizeMonth(body?.reviewMonth);
 
     if (!reviewMonth) {
       return jsonResponse({
@@ -164,6 +191,7 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
         client,
         reviewMonth,
         monthlyCount,
+        reviewCount:storedReviewCount(intake),
         duplicate:true
       });
     }
@@ -187,10 +215,16 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
       },409);
     }
 
+    const reviewCount=reviewCountFromNotification(intake.subject,intake.body_text,intake.from_address);
+    if (!reviewCount || (body?.expectedReviewCount != null && Number(body.expectedReviewCount)!==reviewCount)) {
+      return jsonResponse({ok:false,requestId,action:ACTIONS.GOOGLE_REVIEW_QUICK_ACTION,
+        error:"The number of reviews could not be verified from this notification. Refresh Intake and review the source."},409);
+    }
     const classificationJson = JSON.stringify({
       route:"google_review_quick_action",
       metric:"monthly_review_count",
       reviewMonth,
+      reviewCount,
       responded:true,
       operator:"human",
       evidenceRetained:true
@@ -212,6 +246,7 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
       WHERE id = ?
         AND workspace_key = ?
         AND processing_status = 'ready_for_review'
+        AND (client_id IS NULL OR client_id = ?)
         AND finding_id IS NULL
         AND communication_id IS NULL
         AND activity_record_id IS NULL
@@ -222,7 +257,8 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
       classificationJson,
       clientId,
       intakeId,
-      workspaceKey
+      workspaceKey,
+      clientId
     ).run();
 
     if (Number(update?.meta?.changes || 0) !== 1) {
@@ -230,7 +266,8 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
 
       if (
         reconciled?.processing_status === "processed" &&
-        reconciled?.classification_source === CLASSIFICATION_SOURCE
+        reconciled?.classification_source === CLASSIFICATION_SOURCE &&
+        Number(reconciled.client_id) === clientId
       ) {
         const monthlyCount = await getMonthlyCount(
           db,
@@ -246,6 +283,7 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
           client,
           reviewMonth,
           monthlyCount,
+          reviewCount:storedReviewCount(reconciled),
           duplicate:true
         });
       }
@@ -272,6 +310,7 @@ export async function handleGoogleReviewQuickAction(body, env, requestId, reques
       client,
       reviewMonth,
       monthlyCount,
+      reviewCount,
       duplicate:false
     });
   } catch (error) {
@@ -301,6 +340,10 @@ async function loadIntake(db, intakeId, workspaceKey) {
       processing_status,
       disposition,
       classification_source,
+      classification_json,
+      subject,
+      body_text,
+      from_address,
       client_id,
       finding_id,
       communication_id,
@@ -352,6 +395,7 @@ function success({
   client,
   reviewMonth,
   monthlyCount,
+  reviewCount,
   duplicate
 }) {
   return jsonResponse({
@@ -367,6 +411,7 @@ function success({
     clientName:client.name || client.client_code || `Client #${client.id}`,
     reviewMonth,
     monthlyCount,
+    reviewCount,
     duplicate:Boolean(duplicate),
     evidenceRetained:true,
     findingCreated:false,

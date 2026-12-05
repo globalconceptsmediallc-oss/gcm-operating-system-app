@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/googleReviewQuickAction.test.js
-   Version: 1.1.1
+   Version: 1.2.0
    Status: Regression Test
    Purpose:
    Lock routine Google Business Profile reviews to the compact reply/count flow.
@@ -25,7 +25,7 @@ assert.match(worker,/handleGoogleReviewQuickAction/);
 assert.match(worker,/googleReviewQuickActionVersion:\s*GOOGLE_REVIEW_QUICK_ACTION_VERSION/);
 assert.match(worker,/case ACTIONS\.GOOGLE_REVIEW_QUICK_ACTION:/);
 
-assert.match(route,/Version: 1\.1\.1/);
+assert.match(route,/Version: 1\.2\.0/);
 assert.match(route,/CLASSIFICATION_SOURCE = "google_review_quick_action"/);
 assert.match(route,/operation === "get_month_count"/);
 assert.match(route,/operation !== "count_and_close"/);
@@ -43,7 +43,7 @@ assert.doesNotMatch(route,/INSERT INTO investigations/i);
 assert.doesNotMatch(route,/INSERT INTO work_items/i);
 assert.doesNotMatch(route,/INSERT INTO activity_records/i);
 
-assert.match(ui,/Version: 2\.8\.1/);
+assert.match(ui,/Version: 2\.9\.0/);
 assert.match(ui,/left a review for/);
 assert.match(ui,/Quick Action/);
 assert.match(ui,/Open Review/);
