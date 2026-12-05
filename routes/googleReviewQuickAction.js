@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/googleReviewQuickAction.js
-   Version: 1.1.0
+   Version: 1.1.1
    Status: Production Road-Test Candidate
    Sprint: Google Review Quick Action
    Purpose:
@@ -18,7 +18,7 @@ import { jsonResponse, logWorkerError, safeErrorMessage } from "../shared/http.j
 
 import { REVIEW_RECORD_OPERATIONS, handleReviewRecords, readReputationSummary } from "./googleReviewRecords.js";
 
-export const GOOGLE_REVIEW_QUICK_ACTION_VERSION = "1.1.0";
+export const GOOGLE_REVIEW_QUICK_ACTION_VERSION = "1.1.1";
 
 const CLASSIFICATION_SOURCE = "google_review_quick_action";
 

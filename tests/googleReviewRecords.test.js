@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/googleReviewRecords.test.js
-   Version: 1.0.0
+   Version: 1.0.1
    Purpose: Exercise real SQLite transactions through a D1-compatible adapter.
    All client and review identities below are synthetic; no production writes.
    ========================================================= */
@@ -10,7 +10,8 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { handleGoogleReviewQuickAction } from "../routes/googleReviewQuickAction.js";
 import { createOsSessionToken } from "../shared/osAuth.js";
-import { normalizeReviewRows } from "../routes/googleReviewRecords.js";
+import vm from "node:vm";
+import { normalizeReviewRows, isGoogleReviewNotification } from "../routes/googleReviewRecords.js";
 
 const sql = new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE clients(id INTEGER PRIMARY KEY,client_code TEXT,name TEXT); "+
@@ -48,8 +49,8 @@ async function call(operation,extra={},auth=true){
   return {http:response.status,...await response.json()};
 }
 function stage(id,options={}){
-  sql.prepare("INSERT INTO email_intake(id,workspace_key,dedupe_key,received_at,source_date,from_address,subject,body_text,processing_status,client_id,classification_source,classification_json,communication_id) VALUES(?,'gcm',?,'2026-12-03T14:00:00Z','2026-12-03','notify@google.com',?,'Google Business Profile new reviews',?,?,?,?,?)")
-    .run(id,"synthetic-"+id,options.subject||"New Google reviews",options.status||"ready_for_review",
+  sql.prepare("INSERT INTO email_intake(id,workspace_key,dedupe_key,received_at,source_date,from_address,subject,body_text,processing_status,client_id,classification_source,classification_json,communication_id) VALUES(?,'gcm',?,'2026-12-03T14:00:00Z','2026-12-03',?,?,?, ?,?,?,?,?)")
+    .run(id,"synthetic-"+id,options.sender??"notify@google.com",options.subject||"Synthetic Client, you got 2 new reviews",options.body??"Google Business Profile new reviews",options.status||"ready_for_review",
       options.client??null,options.classification??null,options.json??null,options.communication??null);
 }
 function entry(reviewer,extra={}){
@@ -180,5 +181,29 @@ assert.match(ui,/confirmPublished/);
 assert.match(ui,/Authorization:"Bearer "\+reviewToken\(\)/);
 assert.match(ui,/data-b-confirm/);
 assert.match(ui,/cleanupProcessedIntake\(Number\(record\.id\)\)/);
+
+stage(8,{sender:"notifications@github.com",subject:"[owner/repo] PR run failed: Priority 1 — Multiple Google Review Quick Action",body:"Pull request title: Multiple Google Review Quick Action"});
+assert.equal((await capture(8,[entry("False Positive")])).http,409);
+assert.equal(state(8).processing_status,"ready_for_review");
+const cases=[
+  ["Synthetic Client, you got 2 new reviews","Reply to your reviews\n[See all reviews](https://business.google.com/n/123/reviews?fid=456)","",true],
+  ["A Reviewer left a review for Synthetic Client","","businessprofile-noreply@google.com",true],
+  ["[owner/repo] PR run failed: Website Intelligence Engine Tests - Priority 1 — Multiple Google Review Quick Action","Google review", "notifications@github.com",false],
+  ["[owner/repo] PR run failed: Growth Interpretation Pre-Deploy Check - Priority 1 — Multiple Google Review Quick Action","Google reviews", "notifications@github.com",false],
+  ["[owner/repo] PR run failed: GCM Worker Deploy - Priority 1 — Multiple Google Review Quick Action","Google Business Profile", "notifications@github.com",false],
+  ["Re: [owner/repo] Priority 1 — Multiple Google Review Quick Action (PR #75)","See all reviews", "notifications@github.com",false],
+  ["Open Box steals","", "merchant@example.test",false],
+  ["Google review tips","See all reviews", "marketing@google.com",false],
+  ["Synthetic Client, you got 2 new reviews","See all reviews https://business.google.com.example.test/n/123/reviews","sender@example.test",false]
+];
+const uiDetector=ui.match(/  function isGoogleReviewNotification\([\s\S]*?\n  \}/)?.[0];
+assert.ok(uiDetector,"Browser notification detector missing");
+const browserDetector=vm.runInNewContext("("+uiDetector.trim()+")");
+for(const [subject,body,sender,expected] of cases){
+  assert.equal(isGoogleReviewNotification(subject,body,sender),expected,subject);
+  assert.equal(browserDetector(subject,body,sender),expected,subject);
+}
+console.log("PASS source classification: genuine review digest and single notification accepted; GitHub notifications and generic mentions rejected by browser and Worker");
+
 console.log("PASS review ledger: transactional capture, source and cross-source deduplication, independent publication, legacy recovery, client isolation and monthly reputation");
 sql.close();

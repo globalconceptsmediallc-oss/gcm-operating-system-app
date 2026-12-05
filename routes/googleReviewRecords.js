@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/googleReviewRecords.js
-   Version: 1.0.0
+   Version: 1.0.1
    Status: Candidate — Priority 1
    Purpose: Authenticated, atomic individual review capture and reputation readback.
    Legacy one-email counts remain separate; no artificial operational records.
@@ -37,12 +37,24 @@ function notificationDate(intake) {
   }
   return "";
 }
+export function isGoogleReviewNotification(subjectValue,bodyValue,senderValue) {
+  const subject=String(subjectValue??"").trim();
+  const body=String(bodyValue??"");
+  const sender=String(senderValue??"").trim();
+  // Match the actual Google notification subject, not mentions of "Google review"
+  // in project names, SEO reports, pull requests or quoted correspondence.
+  const notificationSubject=/^[^\r\n]+,\s*you got \d+ new reviews?$/i.test(subject) ||
+    /^[^\r\n]+?\s+left a review for\s+[^\r\n]+$/i.test(subject);
+  if(!notificationSubject || /^(?:re|fw|fwd):/i.test(subject))return false;
+  const googleSender=/(?:^|[<\s])[^<>\s@]+@(?:[a-z0-9-]+\.)*google\.com>?$/i.test(sender);
+  // Some retained notifications lack sender metadata. Require both the exact
+  // notification subject and Google's dedicated review-action template in that case.
+  const googleReviewAction=/https:\/\/business\.google\.com\/[^\s<>)]+\/reviews(?:[/?#)\s]|$)/i.test(body) &&
+    /\b(?:reply to (?:your reviews?|review)|see all reviews)\b/i.test(body);
+  return googleSender || googleReviewAction;
+}
 function eligibleSource(intake) {
-  const subject = clean(intake.subject);
-  const content = subject + "\n" + clean(intake.body_text);
-  return /review/i.test(content) &&
-    (/(@|\.)google\.com$/i.test(clean(intake.from_address)) ||
-     /business\.google\.com|google\.com\/maps|google business profile|google reviews?/i.test(content));
+  return isGoogleReviewNotification(intake.subject,intake.body_text,intake.from_address);
 }
 const linked = intake => ["finding_id","communication_id","activity_record_id","investigation_id","work_item_id"]
   .some(key => intake[key] != null);
