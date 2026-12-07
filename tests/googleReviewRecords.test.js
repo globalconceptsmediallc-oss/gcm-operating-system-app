@@ -1,14 +1,14 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/googleReviewRecords.test.js
-   Version: 1.0.1
+   Version: 1.1.0
    Purpose: Exercise real SQLite transactions through a D1-compatible adapter.
    All client and review identities below are synthetic; no production writes.
    ========================================================= */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { handleGoogleReviewQuickAction } from "../routes/googleReviewQuickAction.js";
+import { handleGoogleReviewQuickAction, reviewCountFromNotification } from "../routes/googleReviewQuickAction.js";
 import { createOsSessionToken } from "../shared/osAuth.js";
 import vm from "node:vm";
 import { normalizeReviewRows, isGoogleReviewNotification } from "../routes/googleReviewRecords.js";
@@ -133,7 +133,7 @@ assert.equal(state(4).processing_status,"ready_for_review");
 assert.equal(count(),2,"The first insert must also roll back");
 assert.equal(sql.prepare("SELECT COUNT(*) AS count FROM google_review_batches").get().count,2);
 
-stage(5);
+stage(5,{subject:"Legacy Reviewer left a review for Synthetic Client"});
 const legacy=await call("count_and_close",{intakeId:5,reviewMonth:"2026-12"},false);
 assert.equal(legacy.http,200,JSON.stringify(legacy));
 assert.equal(legacy.monthlyCount,3);
@@ -174,13 +174,10 @@ assert.equal((await call("list_reviews",{reviewMonth:"2026-12",outstandingOnly:t
 
 await assert.rejects(normalizeReviewRows([entry("Same",{reviewText:"same"}) ,entry(" same ",{reviewText:" SAME "})],{source_date:"2026-12-03"}));
 const ui=fs.readFileSync(new URL("../shared/today-email-intake.js",import.meta.url),"utf8");
-assert.match(ui,/Log Multiple Reviews/);
-assert.match(ui,/Google Review Ledger/);
-assert.match(ui,/list_legacy_review_sources/);
-assert.match(ui,/confirmPublished/);
-assert.match(ui,/Authorization:"Bearer "\+reviewToken\(\)/);
-assert.match(ui,/data-b-confirm/);
-assert.match(ui,/cleanupProcessedIntake\(Number\(record\.id\)\)/);
+assert.doesNotMatch(ui,/function installReviewLedger|function buildReviewBatchEditor|function attachMultipleReviewAction|function reviewApi\(/);
+assert.match(ui,/expectedReviewCount:review.count/);
+assert.match(ui,/Mark Responded & Count "\+review.count\+" Reviews"/);
+assert.match(ui,/cleanupProcessedIntake\(intakeId\)/);
 
 stage(8,{sender:"notifications@github.com",subject:"[owner/repo] PR run failed: Priority 1 — Multiple Google Review Quick Action",body:"Pull request title: Multiple Google Review Quick Action"});
 assert.equal((await capture(8,[entry("False Positive")])).http,409);
@@ -204,6 +201,57 @@ for(const [subject,body,sender,expected] of cases){
   assert.equal(browserDetector(subject,body,sender),expected,subject);
 }
 console.log("PASS source classification: genuine review digest and single notification accepted; GitHub notifications and generic mentions rejected by browser and Worker");
+
+
+// Preserve an actual historical classification lacking reviewCount.
+stage(9,{subject:"Legacy Single left a review for Other Synthetic Client",client:2,status:"processed",
+  classification:"google_review_quick_action",json:JSON.stringify({reviewMonth:"2026-12",responded:true})});
+const otherCount=()=>call("get_month_count",{clientId:2,reviewMonth:"2026-12"},false);
+assert.equal((await otherCount()).monthlyCount,1);
+const realTemplate="Reply to your reviews\n2 people reviewed\nyour business recently\n2 five-star reviews\n[See all reviews](https://business.google.com/n/123/reviews?fid=456)";
+const countCall=(intakeId,expectedReviewCount,clientId=2)=>call("count_and_close",
+  {intakeId,clientId,reviewMonth:"2026-12",expectedReviewCount},false);
+stage(10,{client:2,subject:"Other Synthetic Client, you got 2 new reviews",body:realTemplate,sender:""});
+assert.equal((await countCall(10,1)).http,409,"A mismatched browser count cannot change records");
+assert.equal(state(10).processing_status,"ready_for_review");
+const two=await countCall(10,2);
+assert.equal(two.http,200,JSON.stringify(two));
+assert.equal(two.reviewCount,2);
+assert.equal(two.monthlyCount,3);
+assert.equal(JSON.parse(state(10).classification_json).reviewCount,2);
+const twice=await countCall(10,2);
+assert.equal(twice.duplicate,true);
+assert.equal(twice.monthlyCount,3);
+assert.equal((await countCall(10,2,1)).http,409);
+assert.equal(count(),5,"Simple counts must not create individual ledger rows");
+stage(11,{client:2,subject:"Another Reviewer left a review for Other Synthetic Client"});
+const single=await countCall(11,1);
+assert.equal(single.monthlyCount,4);
+assert.equal(single.reviewCount,1);
+stage(12,{client:2,subject:"Other Synthetic Client, you got 5 new reviews"});
+assert.equal((await countCall(12,5)).monthlyCount,9);
+stage(13,{client:2,subject:"[owner/repo] PR run failed: Multiple Google Review Quick Action",sender:"notifications@github.com"});
+assert.equal((await countCall(13,2)).http,409);
+assert.equal(state(13).processing_status,"ready_for_review");
+assert.equal((await otherCount()).monthlyCount,9);
+assert.equal((await summary()).monthlyCount,4,"Other client remains unchanged");
+assert.equal((await call("get_month_count",{clientId:2,reviewMonth:"2026-11"},false)).monthlyCount,0);
+const parser=ui.match(/  function reviewCountFromNotification\([\s\S]*?\n  \}/)?.[0];
+assert.ok(parser);
+const browserCount=vm.runInNewContext("("+parser.trim()+")",{isGoogleReviewNotification:browserDetector});
+for(const [subject,body,sender,expected] of [
+ ["Other Synthetic Client, you got 2 new reviews",realTemplate,"",2],
+ ["A Reviewer left a review for Other Synthetic Client","","businessprofile-noreply@google.com",1],
+ ["Other Synthetic Client, you got 5 new reviews","","businessprofile-noreply@google.com",5],
+ ["Other Synthetic Client, you got 3 new reviews","","businessprofile-noreply@google.com",3],
+ ["Other Synthetic Client, you got 2 new reviews","","notifications@github.com",0],
+ ["[owner/repo] PR run failed: Multiple Google Review Quick Action","","notifications@github.com",0],
+ ["Other Synthetic Client, you got 0 new reviews","","businessprofile-noreply@google.com",0]
+]){
+  assert.equal(reviewCountFromNotification(subject,body,sender),expected);
+  assert.equal(browserCount(subject,body,sender),expected);
+}
+console.log("PASS simple Quick Action: historical count 1 + digest 2 = 3; repeated intake remains 3; single and five-review notifications add correctly; no ledger writes or sign-in");
 
 console.log("PASS review ledger: transactional capture, source and cross-source deduplication, independent publication, legacy recovery, client isolation and monthly reputation");
 sql.close();
