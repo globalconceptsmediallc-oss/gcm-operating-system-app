@@ -1,7 +1,7 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: work.html
-   Version: 1.9.51
+   Version: 1.9.52
    Status: FBDT Production Candidate
    Source: Stable production work.html 1.9.18
    Sprint: Work Queue Full Recovery
@@ -23,6 +23,7 @@
    - communications-operational-decision-v3
 
    Audited changes:
+   - v1.9.52 aligns Work completion confirmation and outcome with independent Investigation lifecycle. Read actual parent status from the Worker response; no automatic closure claim.
    - v1.9.51 separates strategic investigations from technical notification routing, preserves declared evidence provenance, excludes legacy technical decisions from strategic gating, and permits the first evidence-supported inquiry tracking task without claiming a traffic-decline root cause. Review candidate; no Worker or D1 changes.
    - v1.9.50 uses originating Ahrefs/SEMrush report evidence before generic alert metadata, restores correct Ahrefs links, and corrects derived source labels without clearing locked facts or D1 records.
    - v1.9.49 recognizes fully labeled SEMrush source-link evidence before extraction-failure fallback and re-evaluates previously locked evidence without re-entry.
@@ -245,7 +246,7 @@
     <div class="page">
       <header class="page-header">
         <div><p class="eyebrow">Mission Control</p><h1>Work Queue</h1><p class="subtitle">Use Investigation when the correct action is unknown. Use Create Requested Work when the client need and deliverable are already clear.</p></div>
-        <span class="classification">Requested Work + WWPOWD Investigation · v1.9.47</span>
+        <span class="classification">Requested Work + WWPOWD Investigation · v1.9.52</span>
       </header>
       <section class="summary-grid">
         <article class="summary-card"><span class="summary-label">Open Investigations</span><strong id="open-investigations" class="summary-value">—</strong></article>
@@ -330,7 +331,7 @@
   const requestedWorkItemId=positiveInt(params.get("workItem"));
   const requestedClientCode=String(params.get("client")||"").trim().toUpperCase();
 
-  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.51"});}
+  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.52"});}
   const el={openInvestigations:byId("open-investigations"),clients:byId("clients-with-investigations"),workItems:byId("work-items"),filter:byId("client-filter"),refresh:byId("refresh-button"),status:byId("runtime-status"),list:byId("investigation-list"),detail:byId("detail-panel"),openWork:byId("open-work-list"),externalValidation:byId("external-validation-list"),target:byId("target-banner"),requestedForm:byId("requested-work-form"),requestedClient:byId("requested-client"),requestedMessage:byId("requested-work-message"),createRequested:byId("create-requested-work")};
   let activeClients=[],directoryClients=[],investigations=[],monitoringInvestigations=[],workItems=[],validationWorkItems=[],selectedKey="",processing=false,processingWorkItem=false,processingRequestedWork=false;
 
@@ -3377,14 +3378,14 @@
       return;
     }
 
-    if(!window.confirm(item.investigation_id?`Complete Work Item #${id} and close its linked Investigation?`:`Complete requested Work Item #${id}?`))return;
+    if(!window.confirm(item.investigation_id?`Complete Work Item #${id}? Review its linked Investigation separately.`:`Complete requested Work Item #${id}?`))return;
 
     processingWorkItem=true;
     message.className="status loading";
     message.textContent=`Completing Work Item #${id} in production D1…`;
 
     try{
-      await post({
+      const response=await post({
         action:"process-work-item",
         clientCode:item.clientCode,
         workItemId:id,
@@ -3396,7 +3397,7 @@
       });
 
       message.className="status ready";
-      message.textContent=item.investigation_id?`Work Item #${id} completed and its linked Investigation closed.`:`Requested Work Item #${id} completed.`;
+      message.textContent=item.investigation_id?`Work Item #${id} completed. Linked Investigation status: ${response?.investigation?.status||"check Investigation separately"}.`:`Requested Work Item #${id} completed.`;
       await load();
     }catch(error){
       message.className="status error";
