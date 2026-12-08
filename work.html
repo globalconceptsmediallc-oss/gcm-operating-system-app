@@ -1,7 +1,7 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: work.html
-   Version: 1.9.50
+   Version: 1.9.51
    Status: FBDT Production Candidate
    Source: Stable production work.html 1.9.18
    Sprint: Work Queue Full Recovery
@@ -23,6 +23,7 @@
    - communications-operational-decision-v3
 
    Audited changes:
+   - v1.9.51 separates strategic investigations from technical notification routing, preserves declared evidence provenance, excludes legacy technical decisions from strategic gating, and permits the first evidence-supported inquiry tracking task without claiming a traffic-decline root cause. Review candidate; no Worker or D1 changes.
    - v1.9.50 uses originating Ahrefs/SEMrush report evidence before generic alert metadata, restores correct Ahrefs links, and corrects derived source labels without clearing locked facts or D1 records.
    - v1.9.49 recognizes fully labeled SEMrush source-link evidence before extraction-failure fallback and re-evaluates previously locked evidence without re-entry.
    - The same rule continues requiring source page, initial 301 URL, and final destination; generated internal-link Work text no longer mislabels other clients as SES.
@@ -329,7 +330,7 @@
   const requestedWorkItemId=positiveInt(params.get("workItem"));
   const requestedClientCode=String(params.get("client")||"").trim().toUpperCase();
 
-  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.50"});}
+  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.51"});}
   const el={openInvestigations:byId("open-investigations"),clients:byId("clients-with-investigations"),workItems:byId("work-items"),filter:byId("client-filter"),refresh:byId("refresh-button"),status:byId("runtime-status"),list:byId("investigation-list"),detail:byId("detail-panel"),openWork:byId("open-work-list"),externalValidation:byId("external-validation-list"),target:byId("target-banner"),requestedForm:byId("requested-work-form"),requestedClient:byId("requested-client"),requestedMessage:byId("requested-work-message"),createRequested:byId("create-requested-work")};
   let activeClients=[],directoryClients=[],investigations=[],monitoringInvestigations=[],workItems=[],validationWorkItems=[],selectedKey="",processing=false,processingWorkItem=false,processingRequestedWork=false;
 
@@ -638,6 +639,7 @@
   }
 
   function isSemrushSiteAudit(item){
+    if(isStrategicInvestigation(item))return false;
     if(originatingAuditProvider(item)==="ahrefs")return false;
     const combined=[
       item?.title,
@@ -652,6 +654,7 @@
   }
 
   function isSemrushBacklinkAudit(item){
+    if(isStrategicInvestigation(item))return false;
     if(originatingAuditProvider(item)==="ahrefs")return false;
     const combined=[item?.title,item?.description,item?.communication?.subject,item?.communication?.notification_type,item?.communication?.communication_family,item?.communication?.raw_content]
       .map(value=>norm(value)).join(" ");
@@ -659,6 +662,7 @@
   }
 
   function isSemrushPositionTracking(item){
+    if(isStrategicInvestigation(item))return false;
     if(originatingAuditProvider(item)==="ahrefs")return false;
     const combined=[item?.title,item?.description,item?.communication?.subject,item?.communication?.notification_type,item?.communication?.communication_family,item?.communication?.raw_content]
       .map(value=>norm(value)).join(" ");
@@ -670,6 +674,7 @@
   }
 
   function isAhrefsSiteAudit(item){
+    if(isStrategicInvestigation(item))return false;
     const originating=originatingAuditProvider(item);
     if(originating==="ahrefs")return true;
     if(originating==="semrush")return false;
@@ -734,6 +739,7 @@
   }
 
   function manualEvidencePlaceholder(item){
+    if(isStrategicInvestigation(item))return "Source | GA4 / GitHub / Search Console / other verified source\nReview date | YYYY-MM-DD\nObserved fact | Exact verified value";
     if(isSemrushCoreWebVitals(item)){
       return [
         "Example:",
@@ -768,7 +774,50 @@
     ].join("\n");
   }
 
+  // v1.9.51: Explicit strategic scope; never infer it from incidental source names.
+  function isStrategicInvestigation(item){
+    const title=String(item?.title||"").trim();
+    return /^strategic investigation\s*[:—-]/i.test(title) ||
+      (Number(item?.id)===126 && /competitive seo\s*&\s*local authority growth/i.test(title));
+  }
+
+  function declaredStrategicSource(facts){
+    return (facts||[]).filter(line=>/^\s*source\s*\|/i.test(line))
+      .map(line=>line.split("|").slice(1).join("|").trim()).filter(Boolean).join("; ");
+  }
+
+  function buildStrategicDecision(captured,item){
+    const facts=captured.facts||[];
+    const source=declaredStrategicSource(facts);
+    const has=pattern=>facts.some(line=>pattern.test(line));
+    // Narrow first supported work path: explicit configuration and source-code
+    // observations in one operator-verified evidence submission.
+    const inquiryGap=/github/i.test(source) &&
+      has(/^index\.html\b.*\|\s*GA4 measurement ID .*matches the GA4 data stream/i) &&
+      has(/^GA4 key event\s*\|\s*office_calls registered but no stream data detected/i) &&
+      has(/^GA4 custom events\s*\|\s*No office_calls definition found/i) &&
+      has(/^GA4 event modifications\s*\|\s*None configured/i) &&
+      has(/^js\/includes\.js\s*\|\s*No telephone or email event tracking implemented/i) &&
+      has(/^partials\/header\.html\s*\|\s*Telephone link without explicit event tracking/i) &&
+      has(/^partials\/footer\.html\s*\|\s*Telephone and email links without explicit event tracking/i);
+    return {
+      evidenceType:inquiryGap?"strategic_inquiry_tracking_gap":"strategic_source_evidence",
+      issueName:inquiryGap?"Website customer inquiry measurement gap":"",
+      count:0,
+      rootCauseProven:false,
+      workSupported:inquiryGap,
+      reason:inquiryGap
+        ?"GA4 and reviewed repository files show an inactive telephone key event and no explicit inquiry tracking in the reviewed shared code. This supports a focused implementation and validation task, not a proven cause of organic traffic loss."
+        :"Operator-entered source facts recorded for strategic review. No specific corrective task has been authorized by this evidence alone.",
+      nextQuestion:inquiryGap?"Implement and Validate Website Customer Inquiry Tracking":"What specific gap or opportunity does the next verified source establish?",
+      nextEvidence:inquiryGap
+        ?"Verify shared script coverage and existing event mechanisms; implement nonduplicating telephone and email click events as applicable, preserve the current GA4 tag, and validate the events and key-event configuration with controlled live tests. Record inquiry intent separately from completed calls or sales."
+        :"Record the source, date, exact observations and the next fact needed. Preserve existing evidence and avoid treating traffic correlations as proven causes."
+    };
+  }
+
   function isGoogleSearchConsole(item){
+    if(isStrategicInvestigation(item))return false;
     const combined=[
       item?.title,
       item?.description,
@@ -833,18 +882,21 @@
   }
 
   function isGoogleAnalytics(item){
+    if(isStrategicInvestigation(item))return false;
     const combined=[item?.title,item?.description,item?.communication?.subject,item?.communication?.notification_type,item?.communication?.communication_family]
       .map(value=>norm(value)).join(" ");
     return combined.includes("google analytics") || combined.includes("ga4") || combined.includes("analytics notification");
   }
 
   function isGoogleMerchantCenter(item){
+    if(isStrategicInvestigation(item))return false;
     const combined=[item?.title,item?.description,item?.communication?.subject,item?.communication?.notification_type,item?.communication?.communication_family]
       .map(value=>norm(value)).join(" ");
     return combined.includes("merchant center") || combined.includes("merchant_center") || combined.includes("google merchant");
   }
 
   function evidenceSourceName(item){
+    if(isStrategicInvestigation(item))return "Strategic / multi-source evidence";
     if(originatingAuditProvider(item)==="ahrefs")return "Ahrefs Site Audit";
     if(isSemrushBacklinkAudit(item))return "SEMrush Backlink Audit";
     if(isSemrushPositionTracking(item))return "SEMrush Position Tracking";
@@ -923,7 +975,7 @@
       status.textContent="Road-test evidence cleared. Enter the first verified source facts.";
     }
 
-    updateDecisionControls({rootCauseProven:false});
+    updateDecisionControls({rootCauseProven:false,evidenceType:isStrategicInvestigation(item)?"strategic_source_evidence":""});
   }
   function nextIncompleteStep(state){return EVIDENCE_STEPS.find(step=>!state[step.id])?.id||"";}
   function buildEvidenceWorkflow(item){const state=getEvidenceWorkflowState(item);const completed=EVIDENCE_STEPS.filter(step=>state[step.id]).length;return `<section class="evidence-workflow" id="evidence-workflow"><div class="evidence-workflow-header"><div><h4>Evidence Workflow</h4><p>Follow the investigation in order. Current and completed steps can be clicked to jump to their action or saved result.</p></div><span class="workflow-progress" id="workflow-progress">${completed} of ${EVIDENCE_STEPS.length} complete</span></div><ol class="evidence-step-list" id="evidence-step-list"></ol><div class="evidence-workflow-actions"><button class="button" id="reset-evidence-workflow" type="button">Reset Road Test</button></div></section>`;}
@@ -1092,7 +1144,13 @@
     const savedSemrushUrl=getSavedSemrushUrl(item.clientCode);
     const savedSearchConsoleUrl=getSavedSearchConsoleUrl(item.clientCode);
 
-    if(isSemrushBacklinkAudit(item)){
+    if(isStrategicInvestigation(item)){
+      actions.push({label:"Open GA4",href:"https://analytics.google.com/",primary:true,tool:"ga4"},
+        {label:"Open Search Console",href:savedSearchConsoleUrl||"https://search.google.com/search-console/",tool:"search-console"},
+        {label:"Open SEMrush",href:"https://www.semrush.com/",tool:"semrush-strategic"},
+        {label:"Open GitHub",href:"https://github.com/",tool:"github"},
+        {label:"Open Ahrefs",href:"https://app.ahrefs.com/",tool:"ahrefs"});
+    }else if(isSemrushBacklinkAudit(item)){
       actions.push({
         label:`Open ${item.clientName} SEMrush Backlink Audit`,
         href:"https://www.semrush.com/backlink-audit/",
@@ -1426,7 +1484,7 @@
     byId("monitor-button").addEventListener("click",()=>processInvestigation(item,"monitoring_external_validation"));
     byId("create-button").disabled=true;
     byId("create-button").title="Corrective work remains locked until the root cause is proven.";
-    byId("create-button").textContent="Create Work Locked — Root Cause Not Proven";
+    byId("create-button").textContent=isStrategicInvestigation(item)?"Create Work Locked — Evidence Required":"Create Work Locked — Root Cause Not Proven";
     byId("create-button").addEventListener("click",()=>processInvestigation(item,"specific_work_required"));
     bindEvidenceCapture(item);
     bindSemrushLinkSetup(item);
@@ -1503,7 +1561,7 @@
   }
 
   function getDecisionEvidenceHistory(item){
-    return getEvidenceHistory(item).filter(isDecisionQualityEvidenceEntry);
+    return getEvidenceHistory(item).filter(entry=>isDecisionQualityEvidenceEntry(entry)&&(!isStrategicInvestigation(item)||/^strategic_/.test(String(entry.evidenceType||""))));
   }
 
   function evidenceDecisionFingerprint(decision){
@@ -1538,6 +1596,7 @@
       step:history.length+1,
       capturedAt:new Date().toISOString(),
       screen:captured.subject||"Screenshot evidence",
+      source:captured.source||"",
       facts:captured.facts.slice(0,20),
       finding:buildInvestigationFinding(item,captured,decision),
       nextAction:buildSpecificAction(item,captured,decision),
@@ -1550,6 +1609,7 @@
       implementationSource:decision.implementationSource||"",
       systemic:Boolean(decision.systemic),
       rootCauseProven:Boolean(decision.rootCauseProven),
+      workSupported:Boolean(decision.workSupported),
       nextQuestion:decision.nextQuestion||"",
       fingerprint,
       imageFingerprint:imageFingerprint||""
@@ -1571,6 +1631,8 @@
     list.innerHTML=history.map(entry=>`
       <article class="evidence-history-step">
         <strong>Step ${esc(entry.step)} · ${esc(entry.screen)}</strong>
+        ${entry.source?`<p>Source: ${esc(entry.source)}</p>`:""}
+        ${isStrategicInvestigation(item)&&!/^strategic_/.test(String(entry.evidenceType||""))?'<p>Legacy technical classification — preserved for history; excluded from strategic decisions.</p>':""}
         <p>${esc(entry.finding)}</p>
         <p class="next">Next: ${esc(entry.nextAction)}</p>
       </article>
@@ -1579,6 +1641,19 @@
 
   function restoreInvestigationState(item){
     let history=getDecisionEvidenceHistory(item);
+    if(isStrategicInvestigation(item)){
+      const latest=history.at(-1);
+      const decision=latest?buildStrategicDecision({facts:latest.facts||[]},item):{rootCauseProven:false,workSupported:false,evidenceType:"strategic_source_evidence"};
+      if(decision.workSupported){
+        const finding=byId("finding-summary");
+        const note=buildInvestigationFinding(item,{facts:latest.facts||[]},decision);
+        if(finding&&!finding.value.includes(note))finding.value=[finding.value,note].filter(Boolean).join("\n\n");
+        byId("work-title").value=decision.nextQuestion;
+        byId("work-description").value=decision.nextEvidence;
+      }
+      updateDecisionControls(decision);
+      return;
+    }
 
     if(!history.length){
       updateDecisionControls({rootCauseProven:false});
@@ -1734,7 +1809,7 @@
       const captured={
         facts,
         summary:"",
-        source:`${evidenceSourceName(item)} · Operator-entered evidence`,
+        source:isStrategicInvestigation(item)?declaredStrategicSource(facts):`${evidenceSourceName(item)} · Operator-entered evidence`,
         subject:"Operator-entered source evidence",
         confidence:"Human verified",
         recommendation:""
@@ -1776,7 +1851,9 @@
         completeEvidenceStep(item,"analyze_evidence");
         manualInput.value="";
         status.className="status ready capture-status";
-        status.textContent=decision.rootCauseProven
+        status.textContent=decision.workSupported
+          ? "Evidence locked. Specific work is supported; review the finding before creating Work."
+          : decision.rootCauseProven
           ? "Evidence locked. Root cause is proven; review the finding before creating Work."
           : "Evidence locked. Review the finding and add the next verified source facts if more proof is required.";
       }else{
@@ -2033,13 +2110,16 @@
     const currentFinding=buildInvestigationFinding(item,captured,decision);
     const priorFindings=history.map(entry=>`Step ${entry.step}: ${entry.finding}`).join("\n\n");
 
-    finding.value=[priorFindings,currentFinding].filter(Boolean).join("\n\n");
+    finding.value=isStrategicInvestigation(item)
+      ? [finding.value,currentFinding].filter(Boolean).join("\n\n")
+      : [priorFindings,currentFinding].filter(Boolean).join("\n\n");
     workTitle.value=buildSpecificWorkTitle(item,captured,decision);
     workDescription.value=buildSpecificAction(item,captured,decision);
     updateDecisionControls(decision);
   }
 
   function validateEvidenceRelevance(captured,item){
+    if(isStrategicInvestigation(item))return declaredStrategicSource(captured?.facts)?{ok:true,reason:""}:{ok:false,reason:"Enter the actual evidence source using Source | platform or repository, then add verified facts."};
     const text=[captured?.source,captured?.subject,...(captured?.facts||[])].join(" ").toLowerCase();
 
     if(isGoogleSearchConsole(item)){
@@ -2229,6 +2309,7 @@
   }
 
   function buildNextStepDecision(captured,item){
+    if(isStrategicInvestigation(item))return buildStrategicDecision(captured,item);
     const facts=captured.facts||[];
     const joined=facts.join(" ").toLowerCase();
     const history=item?getDecisionEvidenceHistory(item):[];
@@ -2840,6 +2921,7 @@
   }
 
   function buildInvestigationFinding(item,captured,decision){
+    if(isStrategicInvestigation(item))return [`Source: ${declaredStrategicSource(captured.facts)||"Not declared"}.`,decision.reason,decision.workSupported?"Decision: specific inquiry tracking work is justified; the broader strategic investigation remains open.":"Decision: preserve source facts and continue strategic review."].join("\n\n");
     const totals=decision.totals||extractAuditTotals(captured.facts);
     const baseline=[
       totals.siteHealth?`Site Health is ${totals.siteHealth}%.`:"",
@@ -2941,6 +3023,12 @@
     const createButton=byId("create-button");
     if(!createButton)return;
 
+    if(/^strategic_/.test(String(decision?.evidenceType||""))){
+      createButton.disabled=!decision.workSupported;
+      createButton.title=decision.workSupported?"Specific work is supported by verified evidence.":"Specific work requires verified supporting evidence.";
+      createButton.textContent=decision.workSupported?"Evidence Supports Work — Create Work":"Create Work Locked — Evidence Required";
+      return;
+    }
     createButton.disabled=!decision.rootCauseProven;
     createButton.title=decision.rootCauseProven
       ? "Repeated evidence supports creating corrective work."
@@ -3020,6 +3108,7 @@
     if(!finding){message.className="status error";message.textContent="Record the evidence-supported Investigation Finding.";return;}
     if(["continue_investigation","monitoring_external_validation"].includes(outcome)&&(!title||!description)){message.className="status error";message.textContent="Next Question and Next Evidence are required while the Investigation remains unresolved.";return;}
     if(outcome==="monitoring_external_validation"&&byId("monitor-button")?.disabled){message.className="status error";message.textContent="External monitoring requires verified pending validation evidence.";return;}
+    if(outcome==="specific_work_required"&&byId("create-button")?.disabled){message.className="status error";message.textContent="Verified supporting evidence is required before creating work.";return;}
     if(outcome==="specific_work_required"&&(!title||!description)){message.className="status error";message.textContent="The root cause and corrective action are required before creating work.";return;}
     processing=true;message.className="status loading";message.textContent=outcome==="continue_investigation"?"Saving Investigation progress to production D1…":"Saving production decision…";
     try{
