@@ -1,11 +1,14 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/workDueDate.test.js
-   Version: 1.1.7
+   Version: 1.1.8
    Status: Production Regression Test
    Source: tests/workDueDate.test.js 1.1.1
    Purpose: Verify the durable Work due-date contract and the Work Queue
             visibility contract stay wired in production.
+   Change notes — 1.1.8:
+   - Verifies the cycle-scoped checklist, non-destructive evidence reset and durable authorization history.
+
    Change notes — 1.1.7:
    - Adds sequential Investigation Work creation guard and response-handling assertions.
 
@@ -186,3 +189,14 @@ assert.match(investigationRoute, /AND changes\(\) = 1/);
 assert.match(investigationRoute, /updated: false,\s*outcome: "specific_work_required", workItemCreated: false/);
 assert.match(workPage, /response\?\.workItemCreated!==true/);
 console.log("PASS distinct sequential Work Items preserve duplicate protection");
+
+// Multi-cycle history and explicit Investigation closure.
+assert.match(workPage, /function currentEvidenceCycle\(item\)/);
+assert.match(workPage, /function evidenceHistoryKey\(item\)\{return evidenceHistoryBaseKey\(item\)\+evidenceCycleSuffix\(item\);\}/);
+assert.doesNotMatch(workPage, /localStorage\.removeItem\(evidenceHistoryKey\(item\)\)/);
+assert.match(workPage, /archivedEvidenceHistory\(item\)/);
+assert.match(workPage, /Prior Work — D1 History/);
+assert.match(workPage, /Operator-reviewed next action:/);
+assert.match(investigationRoute, /progressStatus:"specific_work_authorized"/);
+assert.match(investigationRoute, /Investigation closure requires no active linked Work Items/);
+console.log("PASS multi-cycle history and explicit Investigation closure contracts");
