@@ -1,7 +1,7 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: work.html
-   Version: 1.9.52
+   Version: 1.9.53
    Status: FBDT Production Candidate
    Source: Stable production work.html 1.9.18
    Sprint: Work Queue Full Recovery
@@ -23,7 +23,8 @@
    - communications-operational-decision-v3
 
    Audited changes:
-   - v1.9.52 aligns Work completion confirmation and outcome with independent Investigation lifecycle. Read actual parent status from the Worker response; no automatic closure claim.
+   - v1.9.53 reports the actual Work creation outcome; duplicate requests do not advance the workflow or claim new work.
+   - v1.9.53 aligns Work completion confirmation and outcome with independent Investigation lifecycle. Read actual parent status from the Worker response; no automatic closure claim.
    - v1.9.51 separates strategic investigations from technical notification routing, preserves declared evidence provenance, excludes legacy technical decisions from strategic gating, and permits the first evidence-supported inquiry tracking task without claiming a traffic-decline root cause. Review candidate; no Worker or D1 changes.
    - v1.9.50 uses originating Ahrefs/SEMrush report evidence before generic alert metadata, restores correct Ahrefs links, and corrects derived source labels without clearing locked facts or D1 records.
    - v1.9.49 recognizes fully labeled SEMrush source-link evidence before extraction-failure fallback and re-evaluates previously locked evidence without re-entry.
@@ -246,7 +247,7 @@
     <div class="page">
       <header class="page-header">
         <div><p class="eyebrow">Mission Control</p><h1>Work Queue</h1><p class="subtitle">Use Investigation when the correct action is unknown. Use Create Requested Work when the client need and deliverable are already clear.</p></div>
-        <span class="classification">Requested Work + WWPOWD Investigation · v1.9.52</span>
+        <span class="classification">Requested Work + WWPOWD Investigation · v1.9.53</span>
       </header>
       <section class="summary-grid">
         <article class="summary-card"><span class="summary-label">Open Investigations</span><strong id="open-investigations" class="summary-value">—</strong></article>
@@ -331,7 +332,7 @@
   const requestedWorkItemId=positiveInt(params.get("workItem"));
   const requestedClientCode=String(params.get("client")||"").trim().toUpperCase();
 
-  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.52"});}
+  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.53"});}
   const el={openInvestigations:byId("open-investigations"),clients:byId("clients-with-investigations"),workItems:byId("work-items"),filter:byId("client-filter"),refresh:byId("refresh-button"),status:byId("runtime-status"),list:byId("investigation-list"),detail:byId("detail-panel"),openWork:byId("open-work-list"),externalValidation:byId("external-validation-list"),target:byId("target-banner"),requestedForm:byId("requested-work-form"),requestedClient:byId("requested-client"),requestedMessage:byId("requested-work-message"),createRequested:byId("create-requested-work")};
   let activeClients=[],directoryClients=[],investigations=[],monitoringInvestigations=[],workItems=[],validationWorkItems=[],selectedKey="",processing=false,processingWorkItem=false,processingRequestedWork=false;
 
@@ -3113,7 +3114,13 @@
     if(outcome==="specific_work_required"&&(!title||!description)){message.className="status error";message.textContent="The root cause and corrective action are required before creating work.";return;}
     processing=true;message.className="status loading";message.textContent=outcome==="continue_investigation"?"Saving Investigation progress to production D1…":"Saving production decision…";
     try{
-      await post({action:"process-investigation",clientCode:item.clientCode,investigationId:Number(item.id),findingSummary:finding,outcome,workTitle:title,workDescription:description,nextQuestion:title,nextEvidence:description});
+      const response=await post({action:"process-investigation",clientCode:item.clientCode,investigationId:Number(item.id),findingSummary:finding,outcome,workTitle:title,workDescription:description,nextQuestion:title,nextEvidence:description});
+      if(response?.alreadyClosed){throw new Error(response.message||"This Investigation is already closed.");}
+      if(outcome==="specific_work_required"&&response?.workItemCreated!==true){
+        message.className=response?.duplicatePrevented?"status ready":"status error";
+        message.textContent=response?.message||"No new Work Item was created.";
+        return;
+      }
       if(!["continue_investigation","monitoring_external_validation"].includes(outcome))completeEvidenceStep(item,"complete_investigation");
       if(outcome==="specific_work_required")completeEvidenceStep(item,"create_work");
       message.className="status ready";
