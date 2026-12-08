@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/investigationProcessing.js
-   Version: 7.6.1
+   Version: 7.6.2
    Status: Production Candidate
    Source: Production routes/investigationProcessing.js 7.4.0
    Sprint: Durable Investigation Monitoring State
@@ -10,6 +10,11 @@
             an external result is pending, closing it when no Work Item is
             required, or creating one linked Work Item when specific work
             is required.
+
+   Changes in 7.6.2:
+   - Preserves each successful Work authorization as dated Investigation Progress within the same D1 batch.
+   - Prevents explicit Investigation closure while linked Work remains active.
+   - No migration or historical record rewrites.
 
    Changes in 7.6.1:
    - Allows a distinct subsequent Work Item after linked active work is resolved.
@@ -679,7 +684,7 @@ async function closeInvestigationWithoutWork({
   investigation,
   findingSummary
 }) {
-  await db.prepare(`
+  const closure = await db.prepare(`
     UPDATE investigations
     SET
       finding_summary = ?,
@@ -688,11 +693,21 @@ async function closeInvestigationWithoutWork({
       updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
       AND client_id = ?
+      AND lower(trim(COALESCE(status, 'open'))) NOT IN ('complete','completed','closed','resolved','cancelled','canceled','archived','ignored','no_action')
+      AND NOT EXISTS (
+        SELECT 1 FROM work_items
+        WHERE investigation_id = ? AND client_id = ?
+          AND lower(trim(COALESCE(status, 'open'))) NOT IN ('complete','completed','closed','resolved','cancelled','canceled','archived','ignored','no_action')
+      )
   `).bind(
-    findingSummary,
-    investigation.id,
-    investigation.client_id
+    findingSummary, investigation.id, investigation.client_id,
+    investigation.id, investigation.client_id
   ).run();
+
+  if(Number(closure?.meta?.changes)!==1){
+    return jsonResponse({ok:false,requestId,action:ACTIONS.PROCESS_INVESTIGATION,
+      error:"Investigation closure requires no active linked Work Items and an open Investigation."},409);
+  }
 
   const updated = await loadInvestigation(db, investigation.id);
 
@@ -769,7 +784,22 @@ async function createSpecificWorkItem({
       SET finding_summary = ?, recommendation = ?, status = 'open',
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ? AND client_id = ? AND changes() = 1
-    `).bind(findingSummary, workDescription, investigation.id, investigation.client_id)
+    `).bind(findingSummary, workDescription, investigation.id, investigation.client_id),
+    // Record the authorization in the existing durable progress ledger only
+    // when the preceding guarded Investigation update succeeded.
+    db.prepare(`
+      INSERT INTO evidence (client_id, investigation_id, work_item_id,
+        communication_id, evidence_type, source, description, url, raw_data, captured_at)
+      SELECT ?, ?, NULL, ?, 'investigation_progress', 'Investigation Progress',
+        ?, NULL, ?, CURRENT_TIMESTAMP
+      WHERE changes() = 1
+    `).bind(
+      investigation.client_id, investigation.id, investigation.communication_id,
+      buildProgressDescription({findingSummary, nextQuestion:workTitle, nextEvidence:workDescription}),
+      JSON.stringify({schemaVersion:"1.0.0",recordType:"investigation_progress",
+        progressStatus:"specific_work_authorized",findingSummary,nextQuestion:workTitle,
+        nextEvidence:workDescription,recordedBy:workOwner})
+    )
   ];
 
   const results = await db.batch(statements);
