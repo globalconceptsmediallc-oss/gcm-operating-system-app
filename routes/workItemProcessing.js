@@ -1,13 +1,18 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/workItemProcessing.js
-   Version: 7.7.0
-   Status: Production Road-Test Candidate
+   Version: 7.7.1
+   Status: Phase 3 Review Candidate
    Source: Production routes/workItemProcessing.js 7.5.1
    Sprint: Work — Durable Due Dates
    Purpose: Preserve verified Work Item creation/completion behavior while
             adding an optional durable due date for real commitments so
             Mission Control and shared navigation can expose deadline urgency.
+
+   Changes in 7.7.1:
+   - Completing or reassigning a Work Item leaves its parent Investigation unchanged.
+   - Investigation closure is a separate operator decision; preserve existing Work completion evidence, timestamps and duplicate protection.
+   - No schema changes or retrospective data mutations.
 
    Changes in 7.7.0:
    - Adds disposition=superseded for stale or duplicate Work Items.
@@ -172,7 +177,6 @@ export async function handleProcessWorkItem(body, env, requestId) {
         db.prepare(`UPDATE work_items SET description=?,status='closed',actual_impact=?,updated_at=? WHERE id=? AND client_id=?`).bind(dispositionDescription,dispositionImpact,businessTimestamp,workItem.id,workItem.client_id),
         db.prepare(`INSERT INTO evidence (client_id,investigation_id,work_item_id,communication_id,evidence_type,source,description,url,captured_at) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM evidence WHERE work_item_id=? AND evidence_type=? AND source=? AND description=?)`).bind(workItem.client_id,workItem.investigation_id,workItem.id,workItem.communication_id,dispositionEvidenceType,dispositionSource,dispositionNote,null,businessTimestamp,workItem.id,dispositionEvidenceType,dispositionSource,dispositionNote)
       ];
-      if(workItem.investigation_id) statements.push(db.prepare(`UPDATE investigations SET status='closed',resolved_at=COALESCE(resolved_at,?),closed_at=?,updated_at=? WHERE id=? AND client_id=?`).bind(businessTimestamp,businessTimestamp,businessTimestamp,workItem.investigation_id,workItem.client_id));
 
       await db.batch(statements);
       const [updatedWorkItem,updatedInvestigation,evidence]=await Promise.all([loadWorkItem(db,workItem.id),workItem.investigation_id?loadInvestigation(db,workItem.investigation_id):Promise.resolve(null),loadWorkItemEvidence(db,workItem.id)]);
@@ -248,7 +252,6 @@ export async function handleProcessWorkItem(body, env, requestId) {
       db.prepare(`UPDATE work_items SET description=?,status='completed',actual_impact=?,started_at=COALESCE(started_at,?),completed_at=?,updated_at=? WHERE id=? AND client_id=?`).bind(completedDescription,actualImpact,businessTimestamp,businessTimestamp,businessTimestamp,workItem.id,workItem.client_id),
       db.prepare(`INSERT INTO evidence (client_id,investigation_id,work_item_id,communication_id,evidence_type,source,description,url,captured_at) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM evidence WHERE work_item_id=? AND source=? AND description=?)`).bind(workItem.client_id,workItem.investigation_id,workItem.id,workItem.communication_id,evidenceType,evidenceSource,evidenceDescription,evidenceUrl||null,businessTimestamp,workItem.id,evidenceSource,evidenceDescription)
     ];
-    if(workItem.investigation_id) statements.push(db.prepare(`UPDATE investigations SET status='closed',resolved_at=COALESCE(resolved_at,?),closed_at=?,updated_at=? WHERE id=? AND client_id=?`).bind(businessTimestamp,businessTimestamp,businessTimestamp,workItem.investigation_id,workItem.client_id));
 
     await db.batch(statements);
     const [updatedWorkItem,updatedInvestigation,evidence]=await Promise.all([loadWorkItem(db,workItem.id),workItem.investigation_id?loadInvestigation(db,workItem.investigation_id):Promise.resolve(null),loadWorkItemEvidence(db,workItem.id)]);
