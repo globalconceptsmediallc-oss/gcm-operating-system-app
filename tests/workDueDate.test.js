@@ -1,11 +1,14 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/workDueDate.test.js
-   Version: 1.1.6
+   Version: 1.1.7
    Status: Production Regression Test
    Source: tests/workDueDate.test.js 1.1.1
    Purpose: Verify the durable Work due-date contract and the Work Queue
             visibility contract stay wired in production.
+   Change notes — 1.1.7:
+   - Adds sequential Investigation Work creation guard and response-handling assertions.
+
    Change notes — 1.1.6:
    - Locks independent Work Item and Investigation lifecycle, including the UI confirmation.
 
@@ -174,3 +177,12 @@ assert.match(route, /alreadyCompleted:true/);
 assert.doesNotMatch(workPage, /and close its linked Investigation\?|completed and its linked Investigation closed\./);
 assert.match(workPage, /Review its linked Investigation separately\./);
 console.log("PASS Work completion preserves independent Investigation status");
+
+// A completed action is retained as history. Only duplicate titles or active work block a new action.
+const investigationRoute = fs.readFileSync(new URL("../routes/investigationProcessing.js", import.meta.url), "utf8");
+assert.match(investigationRoute, /AND NOT EXISTS \(\s*SELECT 1 FROM work_items/);
+assert.match(investigationRoute, /lower\(trim\(title\)\) = lower\(trim\(\?\)\)/);
+assert.match(investigationRoute, /AND changes\(\) = 1/);
+assert.match(investigationRoute, /updated: false,\s*outcome: "specific_work_required", workItemCreated: false/);
+assert.match(workPage, /response\?\.workItemCreated!==true/);
+console.log("PASS distinct sequential Work Items preserve duplicate protection");
