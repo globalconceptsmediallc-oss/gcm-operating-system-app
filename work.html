@@ -1,7 +1,7 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: work.html
-   Version: 1.9.53
+   Version: 1.9.54
    Status: FBDT Production Candidate
    Source: Stable production work.html 1.9.18
    Sprint: Work Queue Full Recovery
@@ -23,6 +23,7 @@
    - communications-operational-decision-v3
 
    Audited changes:
+   - v1.9.54 scopes local checklist and evidence decisions to the latest terminal Work ID, displays prior D1 Work history and preserves locked local facts. Strategic continuation requires explicit operator authorization with a written evidence basis.
    - v1.9.53 reports the actual Work creation outcome; duplicate requests do not advance the workflow or claim new work.
    - v1.9.53 aligns Work completion confirmation and outcome with independent Investigation lifecycle. Read actual parent status from the Worker response; no automatic closure claim.
    - v1.9.51 separates strategic investigations from technical notification routing, preserves declared evidence provenance, excludes legacy technical decisions from strategic gating, and permits the first evidence-supported inquiry tracking task without claiming a traffic-decline root cause. Review candidate; no Worker or D1 changes.
@@ -247,7 +248,7 @@
     <div class="page">
       <header class="page-header">
         <div><p class="eyebrow">Mission Control</p><h1>Work Queue</h1><p class="subtitle">Use Investigation when the correct action is unknown. Use Create Requested Work when the client need and deliverable are already clear.</p></div>
-        <span class="classification">Requested Work + WWPOWD Investigation · v1.9.53</span>
+        <span class="classification">Requested Work + WWPOWD Investigation · v1.9.54</span>
       </header>
       <section class="summary-grid">
         <article class="summary-card"><span class="summary-label">Open Investigations</span><strong id="open-investigations" class="summary-value">—</strong></article>
@@ -332,7 +333,7 @@
   const requestedWorkItemId=positiveInt(params.get("workItem"));
   const requestedClientCode=String(params.get("client")||"").trim().toUpperCase();
 
-  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.53"});}
+  if(window.GCMOShell){window.GCMOShell.mount({currentPage:"work",statusText:"Requested work + WWPOWD investigation · Work v1.9.54"});}
   const el={openInvestigations:byId("open-investigations"),clients:byId("clients-with-investigations"),workItems:byId("work-items"),filter:byId("client-filter"),refresh:byId("refresh-button"),status:byId("runtime-status"),list:byId("investigation-list"),detail:byId("detail-panel"),openWork:byId("open-work-list"),externalValidation:byId("external-validation-list"),target:byId("target-banner"),requestedForm:byId("requested-work-form"),requestedClient:byId("requested-client"),requestedMessage:byId("requested-work-message"),createRequested:byId("create-requested-work")};
   let activeClients=[],directoryClients=[],investigations=[],monitoringInvestigations=[],workItems=[],validationWorkItems=[],selectedKey="",processing=false,processingWorkItem=false,processingRequestedWork=false;
 
@@ -374,7 +375,7 @@
         );
         const sourceInvestigations=Array.isArray(op.investigations)?op.investigations:[];
         const sourceMonitoringInvestigations=Array.isArray(op.monitoringInvestigations)?op.monitoringInvestigations:[];
-        const enrichInvestigation=i=>({...i,clientCode:op.client?.client_code||client.code,clientName:op.client?.name||client.name,clientWebsite,communication:communicationById.get(Number(i.communication_id))||null,progressUpdates:progressByInvestigation.get(Number(i.id))||[]});
+        const enrichInvestigation=i=>({...i,clientCode:op.client?.client_code||client.code,clientName:op.client?.name||client.name,clientWebsite,communication:communicationById.get(Number(i.communication_id))||null,progressUpdates:progressByInvestigation.get(Number(i.id))||[],linkedWorkHistory:(Array.isArray(op.workItems)?op.workItems:[]).filter(w=>Number(w.investigation_id)===Number(i.id)&&Number(w.client_id)===Number(i.client_id)),linkedD1Evidence:(Array.isArray(op.evidence)?op.evidence:[]).filter(e=>Number(e.investigation_id)===Number(i.id)&&Number(e.client_id)===Number(i.client_id))});
         sourceInvestigations.filter(i=>activeInvestigation(i)).forEach(i=>investigations.push(enrichInvestigation(i)));
         const monitorById=new Map();
         [...sourceMonitoringInvestigations,...sourceInvestigations.filter(monitoringInvestigation)].filter(monitoringInvestigation).forEach(i=>monitorById.set(Number(i.id),enrichInvestigation(i)));
@@ -916,10 +917,26 @@
     {id:"capture_screenshot",title:"Add Evidence",detail:"Paste the exact source facts you can verify."},
     {id:"analyze_evidence",title:"Evaluate Evidence",detail:"Apply the Investigation decision rules to the verified facts."},
     {id:"review_findings",title:"Review Findings",detail:"Confirm the evidence-supported finding and next step."},
-    {id:"complete_investigation",title:"Complete Investigation",detail:"Approve the evidence-supported finding."},
+    {id:"complete_investigation",title:"Approve Current Finding",detail:"Authorize the current decision without automatically closing the Investigation."},
     {id:"create_work",title:"Create Work Item",detail:"Create specific work only when evidence proves it is required."}
   ];
-  function evidenceWorkflowKey(item){return `gcm-os-evidence-workflow:${String(item.clientCode||"").toUpperCase()}:${Number(item.id)}`;}
+  function terminalLinkedWork(item){
+    return (Array.isArray(item?.linkedWorkHistory)?item.linkedWorkHistory:[])
+      .filter(work=>["complete","completed","closed","resolved","cancelled","canceled","archived","ignored","no_action"].includes(norm(work.status)))
+      .sort((a,b)=>Number(a.id)-Number(b.id));
+  }
+  function currentEvidenceCycle(item){
+    return Number(terminalLinkedWork(item).at(-1)?.id)||0;
+  }
+  function hasActiveLinkedWork(item){
+    const terminalIds=new Set(terminalLinkedWork(item).map(w=>Number(w.id)));
+    return (item?.linkedWorkHistory||[]).some(w=>!terminalIds.has(Number(w.id)));
+  }
+  function evidenceCycleSuffix(item){
+    const cycle=currentEvidenceCycle(item);
+    return cycle?`:after-work-${cycle}`:"";
+  }
+  function evidenceWorkflowKey(item){return `gcm-os-evidence-workflow:${String(item.clientCode||"").toUpperCase()}:${Number(item.id)}${evidenceCycleSuffix(item)}`;}
   function normalizeEvidenceWorkflowState(state){
     const normalized=state&&typeof state==="object"?{...state}:{};
     let furthestCompleteIndex=-1;
@@ -958,7 +975,7 @@
   function completeEvidenceStep(item,stepId){const state=getEvidenceWorkflowState(item);state[stepId]=true;saveEvidenceWorkflowState(item,state);renderEvidenceWorkflowState(item);}
   function resetEvidenceWorkflow(item){
     localStorage.removeItem(evidenceWorkflowKey(item));
-    localStorage.removeItem(evidenceHistoryKey(item));
+    // Never delete previously locked source evidence during a checklist reset.
     renderEvidenceWorkflowState(item);
     renderEvidenceHistory(item);
 
@@ -968,19 +985,17 @@
     const capturedPanel=byId("captured-evidence-panel");
     const status=byId("investigation-evidence-status");
 
-    if(finding)finding.value="";
-    if(question)question.value="";
-    if(evidence)evidence.value="";
+    // Preserve the current decision text and locked evidence.
     if(capturedPanel)capturedPanel.hidden=true;
     if(status){
       status.className="status ready capture-status";
-      status.textContent="Road-test evidence cleared. Enter the first verified source facts.";
+      status.textContent="Current checklist reset. Locked evidence and saved findings retained.";
     }
 
     updateDecisionControls({rootCauseProven:false,evidenceType:isStrategicInvestigation(item)?"strategic_source_evidence":""});
   }
   function nextIncompleteStep(state){return EVIDENCE_STEPS.find(step=>!state[step.id])?.id||"";}
-  function buildEvidenceWorkflow(item){const state=getEvidenceWorkflowState(item);const completed=EVIDENCE_STEPS.filter(step=>state[step.id]).length;return `<section class="evidence-workflow" id="evidence-workflow"><div class="evidence-workflow-header"><div><h4>Evidence Workflow</h4><p>Follow the investigation in order. Current and completed steps can be clicked to jump to their action or saved result.</p></div><span class="workflow-progress" id="workflow-progress">${completed} of ${EVIDENCE_STEPS.length} complete</span></div><ol class="evidence-step-list" id="evidence-step-list"></ol><div class="evidence-workflow-actions"><button class="button" id="reset-evidence-workflow" type="button">Reset Road Test</button></div></section>`;}
+  function buildEvidenceWorkflow(item){const state=getEvidenceWorkflowState(item);const completed=EVIDENCE_STEPS.filter(step=>state[step.id]).length;return `<section class="evidence-workflow" id="evidence-workflow"><div class="evidence-workflow-header"><div><h4>Evidence Workflow</h4><p>Follow the investigation in order. Current and completed steps can be clicked to jump to their action or saved result.</p></div><span class="workflow-progress" id="workflow-progress">${completed} of ${EVIDENCE_STEPS.length} complete</span></div><ol class="evidence-step-list" id="evidence-step-list"></ol><div class="evidence-workflow-actions"><button class="button" id="reset-evidence-workflow" type="button">Reset Current Checklist</button></div></section>`;}
   function evidenceStepTarget(stepId,isComplete=false){
     if((stepId==="capture_screenshot"||stepId==="analyze_evidence")&&isComplete&&!byId("evidence-history")?.hidden){
       return {section:"#evidence-history",focus:""};
@@ -1045,7 +1060,7 @@
       active?.scrollIntoView({behavior:"smooth",block:"nearest"});
     });
     byId("reset-evidence-workflow")?.addEventListener("click",()=>{
-      if(window.confirm("Clear the checklist and all locally locked road-test evidence for this Investigation?"))resetEvidenceWorkflow(item);
+      if(window.confirm("Reset only the current checklist? All locked evidence and D1 history will be retained.")){resetEvidenceWorkflow(item);restoreInvestigationState(item);}
     });
     document.querySelectorAll("[data-evidence-tool]").forEach(link=>link.addEventListener("click",()=>{
       const state=getEvidenceWorkflowState(item);
@@ -1435,17 +1450,26 @@
     return `<section class="progress-history"><h4>Saved Investigation Progress</h4><p>${entries.length} dated update${entries.length===1?"":"s"} preserved in production D1.</p><div class="progress-history-list">${entries.map(entry=>`<article class="progress-history-entry"><strong>${esc(entry.capturedAt||"Saved update")} · ${esc(entry.recordedBy)}</strong><dl><div><dt>What We Know</dt><dd>${esc(entry.findingSummary)}</dd></div><div><dt>Next Question</dt><dd>${esc(entry.nextQuestion)}</dd></div><div><dt>Next Evidence</dt><dd>${esc(entry.nextEvidence)}</dd></div></dl></article>`).join("")}</div></section>`;
   }
 
+  function buildLinkedWorkHistory(item){
+    const rows=terminalLinkedWork(item);
+    if(!rows.length)return "";
+    return `<section class="progress-history"><h4>Prior Work — D1 History</h4><p>Historical dispositions remain linked to this Investigation. A recorded test is not proof of business impact.</p><div class="progress-history-list">${rows.map(work=>`<article class="progress-history-entry"><strong>Work Item #${esc(work.id)} · ${esc(work.status)} · ${esc(work.title)}</strong><p>${esc(work.actual_impact||"No recorded result.")}</p>${(item.linkedD1Evidence||[]).filter(e=>Number(e.work_item_id)===Number(work.id)).map(e=>`<p><strong>${esc(e.evidence_type||"Evidence")}</strong> · ${esc(e.description||"")}</p>`).join("")}</article>`).join("")}</div></section>`;
+  }
   function renderDetail(item,guidance=null){
     const latestProgress=investigationProgressEntries(item)[0]||null;
     const savedFinding=latestProgress?.findingSummary||item.finding_summary||"";
-    const savedQuestion=latestProgress?.nextQuestion||"";
-    const savedEvidence=latestProgress?.nextEvidence||"";
+    const priorWork=terminalLinkedWork(item);
+    const priorTitle=priorWork.some(work=>norm(work.title)===norm(latestProgress?.nextQuestion));
+    const savedQuestion=priorTitle?"":latestProgress?.nextQuestion||"";
+    const savedEvidence=priorTitle?"":latestProgress?.nextEvidence||"";
+    const canReviewNext=isStrategicInvestigation(item)&&priorWork.length>0&&!hasActiveLinkedWork(item);
     const communication=item.communication;
     el.detail.innerHTML=`<h2 class="detail-title">${esc(item.title||"Investigation")}</h2><p class="detail-subtitle"><a href="business-workspace.html?business=${encodeURIComponent(item.clientCode)}" style="color:#1f6fd6;font-weight:800">${esc(item.clientName)}</a> · Investigation #${esc(item.id)}${item.communication_id?` · Communication #${esc(item.communication_id)}`:""}</p>
     <section class="detail-section"><h3>Investigation Objective</h3><p>${esc(guidance?.current_objective||item.description||"Determine what the evidence proves.")}</p></section>
     <div class="guided-box">
       <p class="guided-label">Current Next Step</p>
       <div class="guided-step">${esc(guidance?.current_next_step||item.recommendation||"Review the originating evidence and establish the next fact required.")}</div>
+      ${buildLinkedWorkHistory(item)}
       ${buildEvidenceWorkflow(item)}
       <div class="evidence-actions" id="evidence-actions">
         <span class="evidence-actions-label">Evidence Actions</span>
@@ -1480,8 +1504,9 @@
       </div>
     </div>
     <section class="detail-section"><h3>Current Understanding</h3><p>${esc(guidance?.current_understanding||communication?.ai_summary||communication?.raw_content||item.description||"No summary stored.")}</p></section>
-    <section class="detail-section" id="investigation-decision"><h3>Investigation Decision</h3><div class="processing-box"><label>What We Know</label><textarea id="finding-summary">${esc(savedFinding)}</textarea><label>Next Question to Answer</label><textarea id="work-title">${esc(savedQuestion)}</textarea><label>Next Evidence Needed</label><textarea id="work-description">${esc(savedEvidence)}</textarea><div class="processing-actions" id="investigation-decision-actions"><button id="close-button" class="button">Close — No Work Required</button><button id="continue-button" class="button primary">Save &amp; Continue Investigation</button><button id="monitor-button" class="button" disabled title="Requires verified pending external validation evidence">Await External Validation — Evidence Required</button><button id="create-button" class="button">Root Cause Proven — Create Work</button></div><div id="process-message"></div>${buildInvestigationProgressHistory(item)}</div></section>`;
-    byId("close-button").addEventListener("click",()=>processInvestigation(item,"no_work_required"));
+    <section class="detail-section" id="investigation-decision"><h3>Investigation Decision</h3><div class="processing-box"><label>What We Know</label><textarea id="finding-summary">${esc(savedFinding)}</textarea><label>Next Question to Answer</label><textarea id="work-title">${esc(savedQuestion)}</textarea><label>Next Evidence Needed</label><textarea id="work-description">${esc(savedEvidence)}</textarea><div class="processing-actions" id="investigation-decision-actions"><button id="close-button" class="button">${priorWork.length?"Close — Objective Satisfied":"Close — No Work Required"}</button><button id="continue-button" class="button primary">Save &amp; Continue Investigation</button><button id="monitor-button" class="button" disabled title="Requires verified pending external validation evidence">Await External Validation — Evidence Required</button><button id="create-button" class="button">Root Cause Proven — Create Work</button></div>${canReviewNext?`<div class="progress-history"><h4>Review and authorize a distinct next action</h4><p>Use the D1 history or new verified source facts. Enter the distinct work title and deliverable above, and explain the specific evidence that supports this action. This does not certify business impact.</p><label for="next-work-basis">Evidence-supported reason and source reference</label><textarea id="next-work-basis"></textarea><button class="button" id="authorize-next-work" type="button">Authorize Next Work Item</button></div>`:""}<div id="process-message"></div>${buildInvestigationProgressHistory(item)}</div></section>`;
+    byId("close-button").addEventListener("click",()=>{if(window.confirm("Close this Investigation only if its overall objective is satisfied or no further action is justified?"))processInvestigation(item,"no_work_required");});
+    byId("authorize-next-work")?.addEventListener("click",()=>processInvestigation(item,"specific_work_required",true));
     byId("continue-button").addEventListener("click",()=>processInvestigation(item,"continue_investigation"));
     byId("monitor-button").addEventListener("click",()=>processInvestigation(item,"monitoring_external_validation"));
     byId("create-button").disabled=true;
@@ -1494,8 +1519,19 @@
     renderEvidenceHistory(item);
     restoreInvestigationState(item);
   }
-  function evidenceHistoryKey(item){
+  function evidenceHistoryBaseKey(item){
     return `gcm-os-investigation-evidence:${String(item.clientCode||"").toUpperCase()}:${Number(item.id)}`;
+  }
+  function evidenceHistoryKey(item){return evidenceHistoryBaseKey(item)+evidenceCycleSuffix(item);}
+  function archivedEvidenceHistory(item){
+    const base=evidenceHistoryBaseKey(item),current=evidenceHistoryKey(item);
+    const keys=[base,...terminalLinkedWork(item).map(work=>base+`:after-work-${Number(work.id)}`)];
+    return [...new Set(keys)].filter(k=>k!==current).flatMap(k=>{
+      try{
+        const rows=JSON.parse(localStorage.getItem(k)||"[]");
+        return Array.isArray(rows)?rows.map(row=>({...row,archivedCycle:k===base?"Initial cycle":k.split(":after-work-").at(-1)})):[];
+      }catch(error){console.warn(error);return [];}
+    });
   }
 
   function getEvidenceHistory(item){
@@ -1627,12 +1663,12 @@
     const list=byId("evidence-history-list");
     const count=byId("evidence-history-count");
     if(!panel||!list||!count)return;
-    const history=getEvidenceHistory(item);
+    const active=getEvidenceHistory(item),history=[...archivedEvidenceHistory(item),...active];
     panel.hidden=!history.length;
-    count.textContent=`${history.length} locked step${history.length===1?"":"s"}`;
+    count.textContent=`${active.length} current / ${history.length} total locked steps in this browser`;
     list.innerHTML=history.map(entry=>`
       <article class="evidence-history-step">
-        <strong>Step ${esc(entry.step)} · ${esc(entry.screen)}</strong>
+        <strong>${entry.archivedCycle?`Historical cycle ${esc(entry.archivedCycle)} · `:"Current cycle · "}Step ${esc(entry.step)} · ${esc(entry.screen)}</strong>
         ${entry.source?`<p>Source: ${esc(entry.source)}</p>`:""}
         ${isStrategicInvestigation(item)&&!/^strategic_/.test(String(entry.evidenceType||""))?'<p>Legacy technical classification — preserved for history; excluded from strategic decisions.</p>':""}
         <p>${esc(entry.finding)}</p>
@@ -3104,13 +3140,20 @@
     }
   }
 
-  async function processInvestigation(item,outcome){
+  async function processInvestigation(item,outcome,reviewedNextWork=false){
     if(processing)return;
-    const finding=byId("finding-summary").value.trim(),title=byId("work-title").value.trim(),description=byId("work-description").value.trim(),message=byId("process-message");
+    let finding=byId("finding-summary").value.trim();
+    const title=byId("work-title").value.trim(),description=byId("work-description").value.trim(),message=byId("process-message");
+    if(reviewedNextWork){
+      const basis=byId("next-work-basis")?.value.trim()||"";
+      if(!isStrategicInvestigation(item)||!currentEvidenceCycle(item)||hasActiveLinkedWork(item)||!basis||!finding||!title||!description||terminalLinkedWork(item).some(w=>norm(w.title)===norm(title))){message.className="status error";message.textContent="A distinct title, deliverable and evidence-supported reason are required; no linked work may be active.";return;}
+      if(!window.confirm("Authorize this distinct action on the stated evidence? Earlier work and findings will remain linked."))return;
+      finding += "\n\nOperator-reviewed next action: "+title+"\nEvidence basis: "+basis;
+    }
     if(!finding){message.className="status error";message.textContent="Record the evidence-supported Investigation Finding.";return;}
     if(["continue_investigation","monitoring_external_validation"].includes(outcome)&&(!title||!description)){message.className="status error";message.textContent="Next Question and Next Evidence are required while the Investigation remains unresolved.";return;}
     if(outcome==="monitoring_external_validation"&&byId("monitor-button")?.disabled){message.className="status error";message.textContent="External monitoring requires verified pending validation evidence.";return;}
-    if(outcome==="specific_work_required"&&byId("create-button")?.disabled){message.className="status error";message.textContent="Verified supporting evidence is required before creating work.";return;}
+    if(outcome==="specific_work_required"&&!reviewedNextWork&&byId("create-button")?.disabled){message.className="status error";message.textContent="Verified supporting evidence is required before creating work.";return;}
     if(outcome==="specific_work_required"&&(!title||!description)){message.className="status error";message.textContent="The root cause and corrective action are required before creating work.";return;}
     processing=true;message.className="status loading";message.textContent=outcome==="continue_investigation"?"Saving Investigation progress to production D1…":"Saving production decision…";
     try{
