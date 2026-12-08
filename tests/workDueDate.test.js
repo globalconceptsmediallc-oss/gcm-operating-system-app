@@ -1,11 +1,14 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/workDueDate.test.js
-   Version: 1.1.5
+   Version: 1.1.6
    Status: Production Regression Test
    Source: tests/workDueDate.test.js 1.1.1
    Purpose: Verify the durable Work due-date contract and the Work Queue
             visibility contract stay wired in production.
+   Change notes — 1.1.6:
+   - Locks independent Work Item and Investigation lifecycle, including the UI confirmation.
+
    Change notes — 1.1.5:
    - Aligns the superseded-disposition assertion with the production array-membership implementation.
 
@@ -71,7 +74,7 @@ assert.match(
 
 assert.match(
   route,
-  /Version: 7\.7\.0/
+  /Version: 7\.7\.1/
 );
 
 assert.match(
@@ -162,3 +165,12 @@ assert.match(
 console.log(
   "PASS Work durable due-date and queue visibility contracts"
 );
+
+// Independent Investigation lifecycle: no Work disposition may mutate parent status.
+assert.doesNotMatch(route, /UPDATE\s+investigations\b/i);
+assert.match(route, /UPDATE work_items SET description=\?,status=\x27completed\x27/);
+assert.match(route, /INSERT INTO evidence/);
+assert.match(route, /alreadyCompleted:true/);
+assert.doesNotMatch(workPage, /and close its linked Investigation\?|completed and its linked Investigation closed\./);
+assert.match(workPage, /Review its linked Investigation separately\./);
+console.log("PASS Work completion preserves independent Investigation status");
