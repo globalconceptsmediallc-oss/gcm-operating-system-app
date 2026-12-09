@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/guidedInvestigation.js
-   Version: 7.7.0
+   Version: 7.7.1
    Status: Production Road-Test Candidate
    Source: Production routes/guidedInvestigation.js 7.6.1
    Sprint: WWPOWD Consultant Loop — D1 Context First
@@ -9,6 +9,12 @@
             evidence, related work, prior client investigations,
             proof/activity history, and baseline records before
             deciding whether another evidence step is necessary.
+
+   Changes in 7.7.1:
+   - Treat terminal Work Items as history; review outstanding Investigation objectives.
+   - Request missing completion evidence only where the recorded result or evidence is absent.
+   - Do not confuse reassigned or superseded dispositions with completed work.
+   - Preserve read-only D1 behavior and existing response schema.
 
    PRODUCTION RULES
    - Read-only route.
@@ -38,7 +44,7 @@ import {
 
 import { runAiJsonWithRetry } from "../shared/ai.js";
 
-export const GUIDED_INVESTIGATION_VERSION = "7.7.0";
+export const GUIDED_INVESTIGATION_VERSION = "7.7.1";
 
 const CLOSED_STATUSES = new Set([
   "complete",
@@ -190,7 +196,9 @@ export async function handleGuidedInvestigation(body, env, requestId) {
                 "If the remaining unknown would not change the recommendation, set evidence_sufficient true.",
                 "If evidence is missing because image extraction was weak, prefer pasted_text, url, export, or live_verification when that is more reliable.",
                 "Recommend Work only when the corrective action is specific and justified.",
-                "If Work already exists for this Investigation, do not recommend creating duplicate Work.",
+                "Prioritize any active linked Work Item. Treat completed or otherwise terminal Work Items as history; never recommend duplicates.",
+                "If a completed Work Item has a recorded actual result and linked completion evidence, do not ask to re-prove its implementation merely because it is completed. Distinguish recorded tests from actual business outcomes and identify any genuinely outstanding verification.",
+                "Compare remaining objectives against saved findings and Work history. Recommend a distinct next decision if justified, or separate operator-approved Investigation closure only when the whole objective is satisfied. Never infer closure from one completed Work Item.",
                 "Keep current_next_step to one practical action.",
                 "Keep current_unknowns limited to decision-blocking unknowns only."
               ],
@@ -719,38 +727,70 @@ function buildDeterministicGuidance({
   }
 
   if (completedWorkItems.length) {
-    const work = completedWorkItems[0];
+    const completed = completedWorkItems.filter(work =>
+      ["completed", "complete"].includes(normalizeStatus(work.status)) &&
+      Boolean(work.completed_at)
+    );
+    const unverified = [...completed].reverse().find(work =>
+      !clean(work.actual_impact) ||
+      !linkedEvidence.some(evidence =>
+        Number(evidence.work_item_id) === Number(work.id) &&
+        normalizeStatus(evidence.evidence_type) === "completion" &&
+        Boolean(clean(evidence.description))
+      )
+    );
 
-    return {
-      current_objective: objective,
-      current_understanding:
-        buildContextUnderstanding({
-          communicationSummary,
-          existingFinding,
+    if (unverified) {
+      return {
+        current_objective: objective,
+        current_understanding: buildContextUnderstanding({
+          communicationSummary, existingFinding,
           evidenceCount: linkedEvidence.length,
           activityCount: context.activityRecords.length
         }),
-      current_unknowns: [],
-      current_next_step:
-        `Verify the recorded result for completed Work Item #${work.id}.`,
-      expected_evidence:
-        "Live verification or result evidence confirming the completed work produced the intended outcome.",
+        current_unknowns: ["Completion result or supporting evidence is missing from the linked Work Item."],
+        current_next_step: `Review the missing completion result or evidence for Work Item #${unverified.id}.`,
+        expected_evidence: "The missing recorded result or completion evidence.",
+        confidence: 90,
+        ready_for_resolution: false,
+        resolution_reason: "A completed Work Item is not proof that the overall Investigation objective has been satisfied.",
+        evidence_sufficient: false,
+        root_cause_status: "partially_proven",
+        decision_state: "verify_work",
+        preferred_evidence_type: "live_verification",
+        next_evidence_reason: "Resolve the missing completion record before relying on its result.",
+        finding_to_lock: existingFinding,
+        work_recommendation: "",
+        verification_plan: "Review the actual recorded result and its supporting evidence.",
+        proof_trigger: "Completion result and supporting evidence are available."
+      };
+    }
+
+    const completedIds = completed.map(work => "#" + work.id).join(", ");
+    return {
+      current_objective: objective,
+      current_understanding: buildContextUnderstanding({
+        communicationSummary, existingFinding,
+        evidenceCount: linkedEvidence.length,
+        activityCount: context.activityRecords.length
+      }) + (completedIds
+        ? ` Completed Work Items with recorded results and completion evidence: ${completedIds}.`
+        : " Prior Work Items are terminal dispositions, not completion claims."),
+      current_unknowns: ["Whether the original Investigation objective has been satisfied, or a distinct action remains justified."],
+      current_next_step: "Review the remaining Investigation objectives against the saved findings and Work history; record the next evidence-supported decision.",
+      expected_evidence: "Review the existing D1 history first. Request new evidence only if it would change the next decision.",
       confidence: 90,
-      ready_for_resolution: true,
-      resolution_reason:
-        "Corrective Work is completed. The remaining step is result verification and Proof of Work, not additional diagnosis.",
-      evidence_sufficient: true,
-      root_cause_status: existingFinding ? "proven" : "partially_proven",
-      decision_state: "verify_work",
-      preferred_evidence_type: "live_verification",
-      next_evidence_reason:
-        "Verification confirms the result and makes the completed work defensible as Proof of Work.",
+      ready_for_resolution: false,
+      resolution_reason: "Terminal Work Items are historical context, not automatic Investigation closure.",
+      evidence_sufficient: false,
+      root_cause_status: "partially_proven",
+      decision_state: "collect_evidence",
+      preferred_evidence_type: "none",
+      next_evidence_reason: "Avoid repeating completed work; decide whether the original objective is satisfied or another distinct action is needed.",
       finding_to_lock: existingFinding,
-      work_recommendation: clean(work.title),
-      verification_plan:
-        "Compare the live condition or current report against the pre-work evidence.",
-      proof_trigger:
-        "Verification confirms the completed work and the actual impact is recorded."
+      work_recommendation: "",
+      verification_plan: "Compare the overall objective with existing findings and recorded Work results; distinguish implementation tests from business outcomes.",
+      proof_trigger: "Record a separate evidence-supported Investigation decision."
     };
   }
 

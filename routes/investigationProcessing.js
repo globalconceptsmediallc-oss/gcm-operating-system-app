@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/investigationProcessing.js
-   Version: 7.6.0
+   Version: 7.6.2
    Status: Production Candidate
    Source: Production routes/investigationProcessing.js 7.4.0
    Sprint: Durable Investigation Monitoring State
@@ -10,6 +10,17 @@
             an external result is pending, closing it when no Work Item is
             required, or creating one linked Work Item when specific work
             is required.
+
+   Changes in 7.6.2:
+   - Preserves each successful Work authorization as dated Investigation Progress within the same D1 batch.
+   - Prevents explicit Investigation closure while linked Work remains active.
+   - No migration or historical record rewrites.
+
+   Changes in 7.6.1:
+   - Allows a distinct subsequent Work Item after linked active work is resolved.
+   - Atomically blocks duplicate titles and concurrent active work for the same Investigation.
+   - Duplicate or blocked requests do not overwrite existing Investigation findings.
+   - Preserves client scoping and terminal Work history; no schema changes.
 
    Changes in 7.6.0:
    - Adds a direct human-started Investigation route for the Client Workspace.
@@ -673,7 +684,7 @@ async function closeInvestigationWithoutWork({
   investigation,
   findingSummary
 }) {
-  await db.prepare(`
+  const closure = await db.prepare(`
     UPDATE investigations
     SET
       finding_summary = ?,
@@ -682,11 +693,21 @@ async function closeInvestigationWithoutWork({
       updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
       AND client_id = ?
+      AND lower(trim(COALESCE(status, 'open'))) NOT IN ('complete','completed','closed','resolved','cancelled','canceled','archived','ignored','no_action')
+      AND NOT EXISTS (
+        SELECT 1 FROM work_items
+        WHERE investigation_id = ? AND client_id = ?
+          AND lower(trim(COALESCE(status, 'open'))) NOT IN ('complete','completed','closed','resolved','cancelled','canceled','archived','ignored','no_action')
+      )
   `).bind(
-    findingSummary,
-    investigation.id,
-    investigation.client_id
+    findingSummary, investigation.id, investigation.client_id,
+    investigation.id, investigation.client_id
   ).run();
+
+  if(Number(closure?.meta?.changes)!==1){
+    return jsonResponse({ok:false,requestId,action:ACTIONS.PROCESS_INVESTIGATION,
+      error:"Investigation closure requires no active linked Work Items and an open Investigation."},409);
+  }
 
   const updated = await loadInvestigation(db, investigation.id);
 
@@ -723,168 +744,111 @@ async function createSpecificWorkItem({
   workCategory,
   expectedImpact
 }) {
-  const existingWorkItem = await db.prepare(`
-    SELECT
-      id,
-      client_id,
-      investigation_id,
-      communication_id,
-      title,
-      description,
-      category,
-      priority,
-      status,
-      owner,
-      expected_impact,
-      actual_impact,
-      created_at,
-      updated_at,
-      completed_at
-    FROM work_items
-    WHERE investigation_id = ?
-    ORDER BY id ASC
-    LIMIT 1
-  `).bind(
-    investigation.id
-  ).first();
-
-  if (existingWorkItem) {
-    await db.prepare(`
-      UPDATE investigations
-      SET
-        finding_summary = ?,
-        status = 'open',
-        updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-        AND client_id = ?
-    `).bind(
-      findingSummary,
-      investigation.id,
-      investigation.client_id
-    ).run();
-
-    const updatedInvestigation = await loadInvestigation(db, investigation.id);
-
-    return jsonResponse({
-      ok: true,
-      requestId,
-      action: ACTIONS.PROCESS_INVESTIGATION,
-      version: VERSION,
-      source: "D1",
-      updated: true,
-      outcome: "specific_work_required",
-      workItemCreated: false,
-      duplicatePrevented: true,
-      investigation: mapInvestigation(updatedInvestigation || investigation),
-      workItem: mapWorkItem(existingWorkItem),
-      message:
-        `Investigation #${investigation.id} already has linked Work Item #${existingWorkItem.id}. No duplicate Work Item was created.`
-    });
-  }
-
+  // One active action at a time; terminal history must not block distinct work.
+  // The title is a stable identity because Work completion appends to description.
   const workPriority = clean(investigation.priority) || "normal";
   const workOwner = clean(investigation.assigned_to) || "Andrew";
   const workExpectedImpact =
-    expectedImpact ||
-    clean(investigation.recommendation) ||
-    findingSummary;
+    expectedImpact || clean(investigation.recommendation) || findingSummary;
 
+  // Guard inside the INSERT, not just a preflight SELECT, to cover concurrent submissions.
+  // D1 batch is transactional; changes() refers to the immediately preceding INSERT.
   const statements = [
     db.prepare(`
-      UPDATE investigations
-      SET
-        finding_summary = ?,
-        recommendation = ?,
-        status = 'open',
-        updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-        AND client_id = ?
-    `).bind(
-      findingSummary,
-      workDescription,
-      investigation.id,
-      investigation.client_id
-    ),
-
-    db.prepare(`
       INSERT INTO work_items (
-        client_id,
-        investigation_id,
-        communication_id,
-        title,
-        description,
-        category,
-        priority,
-        status,
-        owner,
-        expected_impact
+        client_id, investigation_id, communication_id, title, description,
+        category, priority, status, owner, expected_impact
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?
+      WHERE EXISTS (
+        SELECT 1 FROM investigations
+        WHERE id = ? AND client_id = ?
+          AND lower(trim(COALESCE(status, 'open'))) NOT IN ('complete','completed','closed','resolved','cancelled','canceled','archived','ignored','no_action')
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM work_items
+        WHERE investigation_id = ? AND client_id = ?
+          AND (
+            lower(trim(title)) = lower(trim(?))
+            OR lower(trim(COALESCE(status, 'open'))) NOT IN ('complete','completed','closed','resolved','cancelled','canceled','archived','ignored','no_action')
+          )
+      )
     `).bind(
-      investigation.client_id,
-      investigation.id,
-      investigation.communication_id,
-      workTitle,
-      workDescription,
-      workCategory,
-      workPriority,
-      workOwner,
-      workExpectedImpact
+      investigation.client_id, investigation.id, investigation.communication_id,
+      workTitle, workDescription, workCategory, workPriority, workOwner,
+      workExpectedImpact, investigation.id, investigation.client_id,
+      investigation.id, investigation.client_id, workTitle
+    ),
+    db.prepare(`
+      UPDATE investigations
+      SET finding_summary = ?, recommendation = ?, status = 'open',
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND client_id = ? AND changes() = 1
+    `).bind(findingSummary, workDescription, investigation.id, investigation.client_id),
+    // Record the authorization in the existing durable progress ledger only
+    // when the preceding guarded Investigation update succeeded.
+    db.prepare(`
+      INSERT INTO evidence (client_id, investigation_id, work_item_id,
+        communication_id, evidence_type, source, description, url, raw_data, captured_at)
+      SELECT ?, ?, NULL, ?, 'investigation_progress', 'Investigation Progress',
+        ?, NULL, ?, CURRENT_TIMESTAMP
+      WHERE changes() = 1
+    `).bind(
+      investigation.client_id, investigation.id, investigation.communication_id,
+      buildProgressDescription({findingSummary, nextQuestion:workTitle, nextEvidence:workDescription}),
+      JSON.stringify({schemaVersion:"1.0.0",recordType:"investigation_progress",
+        progressStatus:"specific_work_authorized",findingSummary,nextQuestion:workTitle,
+        nextEvidence:workDescription,recordedBy:workOwner})
     )
   ];
 
-  await db.batch(statements);
-
-  const createdWorkItem = await db.prepare(`
-    SELECT
-      id,
-      client_id,
-      investigation_id,
-      communication_id,
-      title,
-      description,
-      category,
-      priority,
-      status,
-      owner,
-      expected_impact,
-      actual_impact,
-      created_at,
-      updated_at,
-      completed_at
-    FROM work_items
-    WHERE investigation_id = ?
-    ORDER BY id DESC
-    LIMIT 1
-  `).bind(
-    investigation.id
-  ).first();
-
-  if (!createdWorkItem) {
-    throw new Error(
-      `D1 completed the insert but the Work Item for Investigation #${investigation.id} could not be reloaded.`
-    );
+  const results = await db.batch(statements);
+  const inserted = Number(results?.[0]?.meta?.changes);
+  if (inserted !== 0 && inserted !== 1) {
+    throw new Error("D1 did not return an unambiguous Work Item insert result.");
   }
 
-  const updatedInvestigation = await loadInvestigation(db, investigation.id);
+  const exactWorkItem = await db.prepare(`
+    SELECT * FROM work_items
+    WHERE investigation_id = ? AND client_id = ?
+      AND lower(trim(title)) = lower(trim(?))
+    ORDER BY id DESC LIMIT 1
+  `).bind(investigation.id, investigation.client_id, workTitle).first();
 
+  const updatedInvestigation = await loadInvestigation(db, investigation.id);
   if (!updatedInvestigation) {
-    throw new Error(
-      `D1 created Work Item #${createdWorkItem.id} but Investigation #${investigation.id} could not be reloaded.`
-    );
+    throw new Error(`Investigation #${investigation.id} could not be reloaded.`);
+  }
+
+  if (inserted === 0) {
+    if (exactWorkItem) {
+      return jsonResponse({
+        ok: true, requestId, action: ACTIONS.PROCESS_INVESTIGATION,
+        version: VERSION, source: "D1", updated: false,
+        outcome: "specific_work_required", workItemCreated: false,
+        duplicatePrevented: true,
+        investigation: mapInvestigation(updatedInvestigation),
+        workItem: mapWorkItem(exactWorkItem),
+        message: `Work Item #${exactWorkItem.id} already has this title. No duplicate Work Item or Investigation update was recorded.`
+      });
+    }
+    return jsonResponse({
+      ok: false, requestId, action: ACTIONS.PROCESS_INVESTIGATION,
+      version: VERSION, source: "D1", updated: false, workItemCreated: false,
+      error: "A distinct Work Item cannot be created while another linked Work Item is active or the Investigation is closed."
+    }, 409);
+  }
+
+  if (!exactWorkItem) {
+    throw new Error(`D1 completed the insert but the Work Item for Investigation #${investigation.id} could not be reloaded.`);
   }
 
   return jsonResponse({
-    ok: true,
-    requestId,
-    action: ACTIONS.PROCESS_INVESTIGATION,
-    version: VERSION,
-    source: "D1",
-    updated: true,
-    outcome: "specific_work_required",
-    workItemCreated: true,
+    ok: true, requestId, action: ACTIONS.PROCESS_INVESTIGATION,
+    version: VERSION, source: "D1", updated: true,
+    outcome: "specific_work_required", workItemCreated: true,
     investigation: mapInvestigation(updatedInvestigation),
-    workItem: mapWorkItem(createdWorkItem)
+    workItem: mapWorkItem(exactWorkItem)
   });
 }
 
