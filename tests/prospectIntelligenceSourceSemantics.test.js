@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/prospectIntelligenceSourceSemantics.test.js
-   Version: 1.1.1
+   Version: 1.1.2
    Status: Regression Test
    Purpose: Lock source-aware Prospect Intelligence and prevent
             unrelated service-label contamination.
@@ -95,14 +95,37 @@ const plumbingRecord = buildBusinessIntelligenceRecord({
     title:"H&H Plumbing Contractors | Plumbing Services in Melbourne, FL",
     metaDescription:"Plumbing repairs, repiping, and water heater services.",
     visibleText:"Call H&H Plumbing to schedule service or request a free estimate. Menu. Plumbing repairs, drain cleaning, and water heaters. Quick & Easy Financing Options.",
-    headings:["Menu","Schedule Service","Plumbing","Request an Estimate"],
+    headings:["Menu","Schedule Service","Plumbing","Electrical","Plumbing Repairs","Quick & Easy Financing Options","Do you offer financing for larger plumbing projects?","Request an Estimate"],
     callsToAction:["Book Appointment","Call"]
   },
   advertisementEvidence:{status:"not_provided",imageCount:0,visibleServices:[],audienceSignals:[],geographicSignals:[],callsToAction:[]}
 });
 assert.equal(plumbingRecord.identity.industry,"Plumbing");
 assert.ok(plumbingRecord.services.primaryServices.includes("Plumbing"));
+assert.ok(plumbingRecord.services.primaryServices.includes("Electrical"));
+assert.ok(plumbingRecord.services.primaryServices.includes("Plumbing Repairs"));
+assert.ok(!plumbingRecord.services.primaryServices.some(x=>/financ|payment plan|\?/i.test(x)));
 assert.ok(!plumbingRecord.services.primaryServices.some(x=>/automotive|restaurant/i.test(x)));
+
+
+// Additional source guardrail: explicit advertising-service labels must not
+// push financing promotions or customer questions into the service list.
+const plumbingWithOffers = buildBusinessIntelligenceRecord({
+  websiteUrl:"https://example-plumbing.com/",
+  suppliedBusinessName:"Example Plumbing",
+  websiteEvidence:{
+    status:"complete",websiteUrl:"https://example-plumbing.com/",
+    title:"Example Plumbing",visibleText:"Professional plumbing and electrical repairs.",
+    headings:["Plumbing Repairs","Ask about financing","Do you offer financing for plumbing projects?"]
+  },
+  advertisementEvidence:{
+    status:"complete",imageCount:1,
+    visibleServices:["Payment Plans Available","Quick & Easy Financing Options","Plumbing"]
+  }
+});
+assert.equal(plumbingWithOffers.identity.industry,"Plumbing");
+assert.ok(plumbingWithOffers.services.primaryServices.includes("Plumbing"));
+assert.ok(!plumbingWithOffers.services.primaryServices.some(x=>/financ|payment plan|\\?/i.test(x)));
 
 const dealerRecord = buildBusinessIntelligenceRecord({
   websiteUrl:"https://example-dealer.com/",
