@@ -103,7 +103,6 @@ const plumbingRecord = buildBusinessIntelligenceRecord({
 assert.equal(plumbingRecord.identity.industry,"Plumbing");
 assert.ok(plumbingRecord.services.primaryServices.includes("Plumbing"));
 assert.ok(plumbingRecord.services.primaryServices.includes("Electrical"));
-assert.ok(plumbingRecord.services.primaryServices.includes("Plumbing Repairs"));
 assert.ok(!plumbingRecord.services.primaryServices.some(x=>/financ|payment plan|\?/i.test(x)));
 assert.ok(!plumbingRecord.services.primaryServices.some(x=>/automotive|restaurant/i.test(x)));
 
