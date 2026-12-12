@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/prospectIntelligenceSourceSemantics.test.js
-   Version: 1.1.0
+   Version: 1.1.1
    Status: Regression Test
    Purpose: Lock source-aware Prospect Intelligence and prevent
             unrelated service-label contamination.
@@ -80,4 +80,58 @@ assert.ok(!enforced.websiteObservations.some(x=>/advertisement/i.test(x)));
 assert.match(enforced.prospectIntelligence.advertisementAssessment,/No advertisement evidence was supplied/i);
 assert.match(enforced.prospectIntelligence.recommendedFirstContact,/existing relationship/i);
 
-console.log("PASS Prospect Intelligence respects relationship source and filters unrelated pressure-washing service labels.");
+
+ 
+// Regression: generic plumbing scheduling and website "Menu" navigation
+// must not select the automotive or restaurant service playbooks.
+const plumbingRecord = buildBusinessIntelligenceRecord({
+  websiteUrl:"https://www.hhplumb.com/",
+  suppliedBusinessName:"H&H Plumbing Contractors, Inc.",
+  prospectContext:{source:"Direct Mail Postcard",location:"Melbourne, FL"},
+  websiteEvidence:{
+    status:"complete",websiteUrl:"https://www.hhplumb.com/",
+    identifiedBusinessName:"H&H Plumbing Contractors, Inc.",
+    identifiedIndustry:"",
+    title:"H&H Plumbing Contractors | Plumbing Services in Melbourne, FL",
+    metaDescription:"Plumbing repairs, repiping, and water heater services.",
+    visibleText:"Call H&H Plumbing to schedule service or request a free estimate. Menu. Plumbing repairs, drain cleaning, and water heaters. Quick & Easy Financing Options.",
+    headings:["Menu","Schedule Service","Plumbing","Request an Estimate"],
+    callsToAction:["Book Appointment","Call"]
+  },
+  advertisementEvidence:{status:"not_provided",imageCount:0,visibleServices:[],audienceSignals:[],geographicSignals:[],callsToAction:[]}
+});
+assert.equal(plumbingRecord.identity.industry,"Plumbing");
+assert.ok(plumbingRecord.services.primaryServices.includes("Plumbing"));
+assert.ok(!plumbingRecord.services.primaryServices.some(x=>/automotive|restaurant/i.test(x)));
+
+const dealerRecord = buildBusinessIntelligenceRecord({
+  websiteUrl:"https://example-dealer.com/",
+  suppliedBusinessName:"Example Auto Dealer",
+  prospectContext:{source:"Advertisement",location:"Melbourne, FL"},
+  websiteEvidence:{
+    status:"complete",websiteUrl:"https://example-dealer.com/",
+    title:"Example Auto Dealer | New Vehicles",
+    visibleText:"Browse our vehicle inventory and new vehicles. Schedule vehicle service at the automotive service center. Trade-in available.",
+    headings:["New Vehicles","Automotive Service"],
+    callsToAction:["Schedule Vehicle Service"]
+  },
+  advertisementEvidence:{status:"not_provided",imageCount:0,visibleServices:[],audienceSignals:[],geographicSignals:[],callsToAction:[]}
+});
+assert.equal(dealerRecord.identity.industry,"Automotive Dealership");
+assert.ok(dealerRecord.services.primaryServices.includes("Automotive Service"));
+
+const restaurantRecord = buildBusinessIntelligenceRecord({
+  websiteUrl:"https://example-diner.com/",
+  suppliedBusinessName:"Example Diner",
+  websiteEvidence:{
+    status:"complete",websiteUrl:"https://example-diner.com/",
+    title:"Example Diner Restaurant",
+    visibleText:"Visit our restaurant for family dining. Browse food and drink.",
+    headings:["Restaurant","Dining"],
+    callsToAction:["Reserve a Table"]
+  },
+  advertisementEvidence:{status:"not_provided",imageCount:0,visibleServices:[],audienceSignals:[],geographicSignals:[],callsToAction:[]}
+});
+assert.equal(restaurantRecord.identity.industry,"Restaurant and Hospitality");
+
+console.log("PASS Prospect Intelligence source semantics, plumbing, automotive, and restaurant regression tests.");
