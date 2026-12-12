@@ -213,7 +213,7 @@ export function buildBusinessIntelligenceRecord({
     hostnameLabel(websiteUrl)
   ]);
 
-  const rawServices = unique([
+  const rawServices = filterNonServiceLabels([
     ...(Array.isArray(advertisementEvidence.visibleServices)
       ? advertisementEvidence.visibleServices
       : []),
@@ -653,19 +653,23 @@ function extractUsefulHeadings(value) {
     );
 }
 
-function normalizeServicesForIndustry(
-  services,
-  industry
-) {
-  // Financing promotions and question-style headings are not services,
-  // even when the underlying advertisement or website provided them as labels.
-  // Keep actual financial/dealership offerings such as "Automotive Financing".
-  const items = unique(services).filter(item => {
+function filterNonServiceLabels(value) {
+  // Financing promotions and customer questions should not infer an industry
+  // or appear as services, even when supplied as an advertisement service.
+  // Preserve actual sector-specific labels such as "Automotive Financing".
+  return unique(value).filter(item => {
     const label = clean(item);
     return label &&
       !/\?$/.test(label) &&
       !/\b(?:financing options?|easy financing|payment plans? available|ask about financing)\b/i.test(label);
   });
+}
+
+function normalizeServicesForIndustry(
+  services,
+  industry
+) {
+  const items = filterNonServiceLabels(services);
 
   const normalizedIndustry =
     clean(industry).toLowerCase();
