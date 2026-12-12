@@ -1,12 +1,17 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: shared/engines/businessIntelligenceRecord.js
-   Version: 1.1.7
+   Version: 1.1.8
    Status: Production Road-Test Candidate
    Source: shared/engines/businessIntelligenceRecord.js 1.1.6
    Sprint: Prospect Intelligence Audience Classification Guardrail
    Purpose: Normalize advertisement and website evidence into one
             reusable, evidence-first Business Intelligence Record.
+
+   Changes — 1.1.8:
+   - Avoid treating generic website navigation and appointment labels as
+     proof of Restaurant or Automotive Service industry identity.
+   - Preserve automotive detection where explicit vehicle context exists.
 
    Changes — 1.1.7:
    - Removes quote/CTA and generic company headings from verified pressure-washing service lists.
@@ -32,7 +37,7 @@
 
 import { clean } from "../http.js";
 
-export const BUSINESS_INTELLIGENCE_RECORD_VERSION = "1.1.7";
+export const BUSINESS_INTELLIGENCE_RECORD_VERSION = "1.1.8";
 
 const SERVICE_RULES = Object.freeze([
   ["Pressure Washing & Exterior Cleaning", /\b(?:pressure washing|power washing|soft wash(?:ing)?|house washing|roof washing|exterior cleaning|building washing|commercial pressure washing|residential pressure washing|concrete cleaning)\b/i],
@@ -137,14 +142,14 @@ const SERVICE_RULES = Object.freeze([
   ],
 
   ["Real Estate", /\b(?:real estate|realtor|property management)\b/i],
-  ["Restaurant", /\b(?:restaurant|menu|dining|catering)\b/i],
+  ["Restaurant", /\b(?:restaurant|dining|catering)\b/i],
   [
     "Automotive Sales",
     /\b(?:new vehicles?|used vehicles?|certified pre-owned|vehicle inventory|dealership|auto dealer|bmw|mercedes|lexus|audi)\b/i
   ],
   [
     "Automotive Service",
-    /\b(?:service center|schedule service|vehicle service|auto repair|parts center|collision center)\b/i
+    /\b(?:automotive service|vehicle service|auto repair|car repair|auto service|car service|auto service center|vehicle service center|car service center|automotive service center|collision center)\b/i
   ],
   [
     "Automotive Financing",
