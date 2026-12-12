@@ -124,7 +124,7 @@ const plumbingWithOffers = buildBusinessIntelligenceRecord({
 });
 assert.equal(plumbingWithOffers.identity.industry,"Plumbing");
 assert.ok(plumbingWithOffers.services.primaryServices.includes("Plumbing"));
-assert.ok(!plumbingWithOffers.services.primaryServices.some(x=>/financ|payment plan|\\?/i.test(x)));
+assert.ok(!plumbingWithOffers.services.primaryServices.some(x=>/financ|payment plan|\?/i.test(x)));
 
 const dealerRecord = buildBusinessIntelligenceRecord({
   websiteUrl:"https://example-dealer.com/",
