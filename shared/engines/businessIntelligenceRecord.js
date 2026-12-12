@@ -1,12 +1,16 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: shared/engines/businessIntelligenceRecord.js
-   Version: 1.1.8
+   Version: 1.1.9
    Status: Production Road-Test Candidate
    Source: shared/engines/businessIntelligenceRecord.js 1.1.6
    Sprint: Prospect Intelligence Audience Classification Guardrail
    Purpose: Normalize advertisement and website evidence into one
             reusable, evidence-first Business Intelligence Record.
+
+   Changes — 1.1.9:
+   - Keep financing offers and customer questions out of Products and Services.
+   - Preserve evidence-based service labels and industry classification.
 
    Changes — 1.1.8:
    - Avoid treating generic website navigation and appointment labels as
@@ -37,7 +41,7 @@
 
 import { clean } from "../http.js";
 
-export const BUSINESS_INTELLIGENCE_RECORD_VERSION = "1.1.8";
+export const BUSINESS_INTELLIGENCE_RECORD_VERSION = "1.1.9";
 
 const SERVICE_RULES = Object.freeze([
   ["Pressure Washing & Exterior Cleaning", /\b(?:pressure washing|power washing|soft wash(?:ing)?|house washing|roof washing|exterior cleaning|building washing|commercial pressure washing|residential pressure washing|concrete cleaning)\b/i],
@@ -209,7 +213,7 @@ export function buildBusinessIntelligenceRecord({
     hostnameLabel(websiteUrl)
   ]);
 
-  const rawServices = unique([
+  const rawServices = filterNonServiceLabels([
     ...(Array.isArray(advertisementEvidence.visibleServices)
       ? advertisementEvidence.visibleServices
       : []),
@@ -631,7 +635,7 @@ function extractUsefulHeadings(value) {
   }
 
   const serviceHeadingPattern =
-    /\b(?:pressure washing|power washing|soft wash|house washing|roof washing|exterior cleaning|building washing|concrete cleaning|lawn care|pest control|termite|irrigation|wildlife|insulation|hvac|roof|plumb|electric|locksmith|safe|firearm|legal|real estate|gold|silver|coin|bullion|jewelry|watch|currency|collectible|memorabilia|road show|roadshow|longevity|stem cell|regenerative medicine|hormone|peptide|hyperbaric|diagnostic|hair restoration|facial rejuvenation|body composition|metabolic health|weight management|sexual health|cancer screening|infusion|clinical care|second opinion|dental care|dentist|orthodont|vehicle service|vehicle sales|financing)\b/i;
+    /\b(?:pressure washing|power washing|soft wash|house washing|roof washing|exterior cleaning|building washing|concrete cleaning|lawn care|pest control|termite|irrigation|wildlife|insulation|hvac|roof|plumb|electric|locksmith|safe|firearm|legal|real estate|gold|silver|coin|bullion|jewelry|watch|currency|collectible|memorabilia|road show|roadshow|longevity|stem cell|regenerative medicine|hormone|peptide|hyperbaric|diagnostic|hair restoration|facial rejuvenation|body composition|metabolic health|weight management|sexual health|cancer screening|infusion|clinical care|second opinion|dental care|dentist|orthodont|vehicle service|vehicle sales)\b/i;
 
   return value
     .map(clean)
@@ -640,7 +644,8 @@ function extractUsefulHeadings(value) {
       item.length <= 70 &&
       !/^(home|about|contact|learn more|get started|request a quote)$/i.test(
         item
-      )
+      ) &&
+      !/\?$/.test(item)
     )
     .filter(
       item =>
@@ -648,12 +653,23 @@ function extractUsefulHeadings(value) {
     );
 }
 
+function filterNonServiceLabels(value) {
+  // Financing promotions and customer questions should not infer an industry
+  // or appear as services, even when supplied as an advertisement service.
+  // Preserve actual sector-specific labels such as "Automotive Financing".
+  return unique(value).filter(item => {
+    const label = clean(item);
+    return label &&
+      !/\?$/.test(label) &&
+      !/\b(?:financing options?|easy financing|payment plans? available|ask about financing)\b/i.test(label);
+  });
+}
+
 function normalizeServicesForIndustry(
   services,
   industry
 ) {
-  const items =
-    unique(services);
+  const items = filterNonServiceLabels(services);
 
   const normalizedIndustry =
     clean(industry).toLowerCase();
