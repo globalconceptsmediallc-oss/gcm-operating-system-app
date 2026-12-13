@@ -1,12 +1,17 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: shared/engines/businessIntelligenceRecord.js
-   Version: 1.1.9
+   Version: 1.1.10
    Status: Production Road-Test Candidate
    Source: shared/engines/businessIntelligenceRecord.js 1.1.6
    Sprint: Prospect Intelligence Audience Classification Guardrail
    Purpose: Normalize advertisement and website evidence into one
             reusable, evidence-first Business Intelligence Record.
+
+   Changes — 1.1.10:
+   - Recognize custom closet design and closely related storage services.
+   - Preserve directly observed closet-industry product navigation headings.
+   - Leave unrelated industries and the 1.1.9 offer filter untouched.
 
    Changes — 1.1.9:
    - Keep financing offers and customer questions out of Products and Services.
@@ -41,7 +46,7 @@
 
 import { clean } from "../http.js";
 
-export const BUSINESS_INTELLIGENCE_RECORD_VERSION = "1.1.9";
+export const BUSINESS_INTELLIGENCE_RECORD_VERSION = "1.1.10";
 
 const SERVICE_RULES = Object.freeze([
   ["Pressure Washing & Exterior Cleaning", /\b(?:pressure washing|power washing|soft wash(?:ing)?|house washing|roof washing|exterior cleaning|building washing|commercial pressure washing|residential pressure washing|concrete cleaning)\b/i],
@@ -55,6 +60,10 @@ const SERVICE_RULES = Object.freeze([
   ["Roofing", /\b(?:roofing|roof repair|roof replacement)\b/i],
   ["Plumbing", /\b(?:plumbing|plumber|drain cleaning)\b/i],
   ["Electrical", /\b(?:electrical|electrician)\b/i],
+  ["Custom Closet Design", /\b(?:custom closets?|closet designs?|closet organizers?|closet systems?|closet installation|walk[- ]in closets?|reach[- ]in closets?)\b/i],
+  ["Garage Organization", /\b(?:garage storage|garage organization|garage cabinets?|garage organization systems?)\b/i],
+  ["Pantry Organization", /\b(?:custom pantries|pantry (?:design|organization|storage|cabinetry))\b/i],
+  ["Murphy Beds", /\b(?:murphy beds?|wall beds?)\b/i],
   ["Locksmith", /\b(?:locksmith|lock repair|rekey)\b/i],
   ["Safes", /\b(?:gun safe|home safe|commercial safe|safe delivery)\b/i],
   ["Firearms", /\b(?:firearms|guns|ammunition|shooting range)\b/i],
@@ -234,7 +243,10 @@ export function buildBusinessIntelligenceRecord({
   });
 
   const services = normalizeServicesForIndustry(
-    rawServices,
+    [
+      ...rawServices,
+      ...extractClosetServiceHeadings(websiteEvidence.headings, industry)
+    ],
     industry
   ).slice(0, 12);
 
@@ -665,6 +677,23 @@ function filterNonServiceLabels(value) {
   });
 }
 
+function extractClosetServiceHeadings(headings, industry) {
+  // Only interpret simple product-navigation headings as services after
+  // independent website language establishes a closet-design business.
+  if (
+    !/custom closet design/i.test(clean(industry)) ||
+    !Array.isArray(headings)
+  ) {
+    return [];
+  }
+
+  return headings
+    .map(clean)
+    .filter(item =>
+      /^(?:closets?|garages?|pantr(?:y|ies)|murphy beds?|wall beds?|office centers?|laundry centers?)$/i.test(item)
+    );
+}
+
 function normalizeServicesForIndustry(
   services,
   industry
@@ -837,6 +866,10 @@ function inferIndustry(
     )
   ) {
     return "Firearms Retail";
+  }
+
+  if (/\bcustom closet design\b/i.test(joined)) {
+    return "Custom Closet Design & Storage Solutions";
   }
 
   if (
