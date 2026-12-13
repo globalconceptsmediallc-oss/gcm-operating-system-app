@@ -1,7 +1,7 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/prospectIntelligenceSourceSemantics.test.js
-   Version: 1.1.2
+   Version: 1.1.3
    Status: Regression Test
    Purpose: Lock source-aware Prospect Intelligence and prevent
             unrelated service-label contamination.
@@ -125,6 +125,54 @@ const plumbingWithOffers = buildBusinessIntelligenceRecord({
 assert.equal(plumbingWithOffers.identity.industry,"Plumbing");
 assert.ok(plumbingWithOffers.services.primaryServices.includes("Plumbing"));
 assert.ok(!plumbingWithOffers.services.primaryServices.some(x=>/financ|payment plan|\?/i.test(x)));
+
+
+ 
+// Regression: custom closet design and product navigation evidence must not
+// become an unknown industry or an empty Products and Services list.
+const closetRecord = buildBusinessIntelligenceRecord({
+  websiteUrl:"https://www.artisticcloset.com/",
+  suppliedBusinessName:"Artistic Closet Designs Inc.",
+  prospectContext:{source:"Direct Mail Postcard",location:"Melbourne, FL — Brevard & Indian River Counties"},
+  websiteEvidence:{
+    status:"complete",
+    websiteUrl:"https://www.artisticcloset.com/",
+    title:"Artistic Closet Designs Inc. | Closets, Garages, Pantries",
+    metaDescription:"Custom closet designs, garage organization, pantry design and Murphy beds.",
+    visibleText:"Request a Free Consultation. Artistic Closet Designs. Closets, Garages, Pantries, Murphy Beds.",
+    headings:["Closets","Garages","Pantries","Murphy Beds","Accessories","Request Free Consultation"],
+    callsToAction:["Request Free Consultation"]
+  },
+  advertisementEvidence:{
+    status:"not_provided",imageCount:0,visibleServices:[],audienceSignals:[],geographicSignals:[],callsToAction:[]
+  }
+});
+assert.equal(closetRecord.identity.industry,"Custom Closet Design & Storage Solutions");
+assert.ok(closetRecord.services.primaryServices.includes("Custom Closet Design"));
+assert.ok(closetRecord.services.primaryServices.includes("Garage Organization"));
+assert.ok(closetRecord.services.primaryServices.includes("Pantry Organization"));
+assert.ok(closetRecord.services.primaryServices.includes("Murphy Beds"));
+assert.ok(!closetRecord.services.primaryServices.some(x=>/free consultation|accessories|automotive|restaurant/i.test(x)));
+
+// Even a sparse website extract with a descriptive business title
+// should return a legitimate industry instead of "Requires verification".
+const sparseClosetRecord = buildBusinessIntelligenceRecord({
+  websiteUrl:"https://www.artisticcloset.com/",
+  suppliedBusinessName:"Artistic Closet Designs Inc.",
+  websiteEvidence:{
+    status:"complete",
+    title:"Artistic Closet Designs Inc.",
+    visibleText:"Request Free Consultation",
+    headings:["Closets","Garages","Pantries"]
+  },
+  advertisementEvidence:{status:"not_provided",visibleServices:[]}
+});
+assert.equal(sparseClosetRecord.identity.industry,"Custom Closet Design & Storage Solutions");
+assert.ok(sparseClosetRecord.services.primaryServices.includes("Custom Closet Design"));
+assert.ok(sparseClosetRecord.services.primaryServices.includes("Closets"));
+assert.ok(sparseClosetRecord.services.primaryServices.includes("Garages"));
+assert.ok(sparseClosetRecord.services.primaryServices.includes("Pantries"));
+assert.ok(!sparseClosetRecord.services.primaryServices.some(x=>/consultation/i.test(x)));
 
 const dealerRecord = buildBusinessIntelligenceRecord({
   websiteUrl:"https://example-dealer.com/",
