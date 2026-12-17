@@ -1,9 +1,12 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/prospectEngagementToday.test.js
-   Version: 1.4.1
+   Version: 1.4.2
    Status: Regression Test
    Purpose: Lock Today visibility for privacy-minimized tracked prospect opens.
+   Change notes — 1.4.2:
+   - Aligns Mission Control version lock and tests latest Investigation decisions, terminal-work protection and unchanged committed-work guidance.
+
    Change notes — 1.4.1:
    - Require a persistent Prospect Engagement panel and honest zero/unavailable states.
 
@@ -31,7 +34,7 @@ import { DatabaseSync } from "node:sqlite";
 const route = fs.readFileSync(new URL("../routes/missionControl.js", import.meta.url),"utf8");
 const today = fs.readFileSync(new URL("../today.html", import.meta.url),"utf8");
 
-assert.match(route,/Version: 7\.8\.5/);
+assert.match(route,/Version: 7\.8\.6/);
 assert.match(route,/loadRecentProspectEngagements/);
 assert.match(route,/activity_type = 'concept_page_view'/);
 assert.match(route,/datetime\('now', '-7 days'\)/);
@@ -94,3 +97,42 @@ try{
 console.log("PASS archived EverHealth excluded from live Today engagement count; history preserved");
 
 console.log("PASS Today surfaces recent tracked prospect concept opens with business and timestamp");
+
+/* Exercise the actual latest-progress and decision mapping against private, disposable SQLite data. */
+const currentSource=route.slice(route.indexOf("async function loadCurrentInvestigationProgress("),route.indexOf("function buildClientWorkspaceHref("));
+const helpers=route.slice(route.indexOf("function buildWorkHref("));
+assert.ok(currentSource.includes("function mapHighestPriorityDecision"));
+const decisionLogic=new Function("rowsOf",currentSource+"\n"+helpers+"\nreturn {loadCurrentInvestigationProgress,mapHighestPriorityDecision};")(r=>r.results);
+const decisionDb=new DatabaseSync(":memory:");
+try{
+  decisionDb.exec("CREATE TABLE evidence (id INTEGER PRIMARY KEY, client_id INTEGER, investigation_id INTEGER, evidence_type TEXT, captured_at TEXT, raw_data TEXT, description TEXT); CREATE TABLE work_items (id INTEGER PRIMARY KEY, client_id INTEGER, investigation_id INTEGER, title TEXT, status TEXT);");
+  const insert=decisionDb.prepare("INSERT INTO evidence VALUES (?,?,?,?,?,?,?)");
+  const addProgress=(id,client,investigation,date,obj,description="")=>insert.run(id,client,investigation,"investigation_progress",date,JSON.stringify(obj),description);
+  const old={nextQuestion:"Commercial Locksmith Page Optimization",nextEvidence:"Refine commercial page"};
+  const latest={nextQuestion:"Which legitimate partnerships offer the strongest opportunity?",nextEvidence:"Review competitive backlink findings."};
+  addProgress(1,2,126,"2026-12-16 21:30:53",old);
+  addProgress(2,2,126,"2026-12-17 10:18:03",latest);
+  addProgress(3,3,126,"2026-12-17 11:00:00",{nextQuestion:"Other client"});
+  addProgress(4,2,127,"2026-12-17 11:00:00",{nextQuestion:"Other investigation"});
+  decisionDb.prepare("INSERT INTO work_items VALUES (?,?,?,?,?)").run(78,2,126,old.nextQuestion,"completed");
+  const adapter={prepare(sql){return {bind(...args){const stmt=decisionDb.prepare(sql);return {first:async()=>stmt.get(...args),all:async()=>({results:stmt.all(...args)})};}};}};
+  const row={record_type:"investigation",record_id:126,client_id:2,client_code:"A1",client_name:"A1",title:"Strategic investigation",why_it_matters:old.nextEvidence,evidence_summary:"Work Items completed."};
+  const map=async()=>decisionLogic.mapHighestPriorityDecision(row,await decisionLogic.loadCurrentInvestigationProgress(adapter,row));
+  let current=await map();
+  assert.equal(current.why,latest.nextQuestion);
+  assert.equal(current.nextAction.guidance,latest.nextEvidence);
+  assert.equal(current.evidence.summary,row.evidence_summary);
+  assert.equal(current.nextAction.href,"work.html?client=A1&investigation=126");
+  assert.equal(decisionDb.prepare("SELECT COUNT(*) AS n FROM evidence").get().n,4);
+  assert.equal(decisionDb.prepare("SELECT status FROM work_items WHERE id=78").get().status,"completed");
+  decisionDb.prepare("DELETE FROM evidence WHERE id=2").run();
+  current=await map();assert.match(current.why,/terminal/);assert.match(current.nextAction.guidance,/Do not repeat completed work/);
+  insert.run(5,2,126,"investigation_progress","2026-12-17 10:18:03","invalid","What We Know: Facts\n\nNext Question: Legacy question\n\nNext Evidence: Legacy evidence");
+  current=await map();assert.equal(current.why,"Legacy question");assert.equal(current.nextAction.guidance,"Legacy evidence");
+  const noProgress={...row,record_id:999};
+  assert.equal(decisionLogic.mapHighestPriorityDecision(noProgress,await decisionLogic.loadCurrentInvestigationProgress(adapter,noProgress)).why,old.nextEvidence);
+  const work=decisionLogic.mapHighestPriorityDecision({...row,record_type:"work_item",record_id:77,investigation_id:126,why_it_matters:"Work impact"});
+  assert.equal(work.why,"Work impact");assert.match(work.nextAction.guidance,/committed work item/);
+  assert.match(today,/decision\?\.nextAction\?\.guidance/);
+}finally{decisionDb.close();}
+console.log("PASS current Investigation Progress overrides stale recommendation and prevents terminal-work duplication");

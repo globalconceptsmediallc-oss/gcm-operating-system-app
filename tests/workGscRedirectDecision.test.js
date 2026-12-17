@@ -1,11 +1,12 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: tests/workGscRedirectDecision.test.js
-   Version: 1.0.1
+   Version: 1.0.2
    Status: GCM OS Work Regression Test
    Purpose: Protect GSC Redirect error investigations from unrelated
             Merchant Listings / Product snippets evidence.
    v1.0.1 executes the exact production norm() instead of a simplified mock.
+   v1.0.2 includes the production strategic-scope helper used by GSC routing.
    No production D1 writes.
    ========================================================= */
 
@@ -21,7 +22,8 @@ function extract(start,end){
 }
 
 // Exercise the actual production Work decision logic, not a hand-written copy.
-const scope=extract("  function isGoogleSearchConsole(item){","  function isGoogleAnalytics(item)");
+const strategicScope=extract("  function isStrategicInvestigation(item){","  function declaredStrategicSource(facts)");
+const scope=strategicScope+"\n"+extract("  function isGoogleSearchConsole(item){","  function isGoogleAnalytics(item)");
 const decisions=extract("  function buildGoogleSearchConsoleRedirectDecision(","  function buildNextStepDecision(");
 const finding=extract("  function buildInvestigationFinding(","  function buildSpecificWorkTitle(");
 const factory=new Function("norm","extractAuditTotals","evidenceSourceName",
