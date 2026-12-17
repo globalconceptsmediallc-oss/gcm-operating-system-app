@@ -1,12 +1,16 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: today.html
-   Version: 3.6.18
+   Version: 3.6.19
    Status: Production Candidate
    Source: Production today.html 3.6.8
    Sprint: Today — Operator Copy Cleanup
    Purpose: Preserve the locked Today workflow and production logic while removing
             non-operational explanatory copy from the operator interface.
+
+   Changes in 3.6.19:
+   - Displays Mission Control's authoritative next-action guidance for the current decision.
+   - Preserves priority ranking, existing links, and compatible fallback for older responses.
 
    Changes in 3.6.18:
    - Adds an operator-confirmed non-social promotion launch record for an exact due promotion-start milestone.
@@ -2845,10 +2849,12 @@
           why: decision?.why,
           evidence: decision?.evidence?.summary,
           evidenceReferences: references.join(" · "),
-          actionGuidance:
+          actionGuidance: cleanDisplay(
+            decision?.nextAction?.guidance,
             decision?.recordType === "work_item"
               ? "Open the committed work item and complete the next verified step."
-              : "Open the investigation, review the evidence, and decide the specific work required.",
+              : "Open the investigation, review the evidence, and decide the specific work required."
+          ),
           primaryLabel: decision?.nextAction?.label,
           primaryHref: buildAuthoritativeDecisionHref(decision),
           secondaryLabel: `Open ${clientName}`,
@@ -4445,7 +4451,7 @@
         renderDashboard(data);
       });
 
-      const TODAY_VERSION = "3.6.18";
+      const TODAY_VERSION = "3.6.19";
       if (!window.GCMOShell) {
         console.error(`Today ${TODAY_VERSION}: shared/gcm-shell.js did not load.`);
       } else {

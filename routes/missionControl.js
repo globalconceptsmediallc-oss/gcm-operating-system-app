@@ -1,13 +1,18 @@
 /* =========================================================
    Global Concepts Media Operating System
    File: routes/missionControl.js
-   Version: 7.8.5
+   Version: 7.8.6
    Status: Production Road-Test Candidate
    Source: Production routes/missionControl.js 7.8.0
    Sprint: Mission Control — Actionable Attention Deep Links
    Purpose: Preserve the live Mission Control contract while ranking
             only records that require current human action and expose
             one read-only deadline-urgency contract for the shared shell.
+
+   Production changes — v7.8.6:
+   - Uses the latest D1 Investigation Progress for current question and next evidence.
+   - Suppresses terminal linked work as a new decision; retains legacy fallback and ranking.
+   - Read-only; no schema, record, or priority changes.
 
    Production changes — v7.8.5:
    - Excludes Closed / Archived Radar records from Today's live prospect
@@ -159,8 +164,11 @@ export async function handleMissionControl(body, env, requestId) {
     });
 
     const decisionRow = rowsOf(decisionResult)[0] || null;
+    const investigationProgress = decisionRow?.record_type === "investigation"
+      ? await loadCurrentInvestigationProgress(db, decisionRow)
+      : null;
     const highestPriorityDecision = decisionRow
-      ? mapHighestPriorityDecision(decisionRow)
+      ? mapHighestPriorityDecision(decisionRow, investigationProgress)
       : null;
 
     const recentProspectEngagements = rowsOf(prospectEngagementResult).map((row) => ({
@@ -484,7 +492,64 @@ async function loadHighestPriorityDecision(db) {
    Response Mapping
    ========================================================= */
 
-function mapHighestPriorityDecision(row) {
+// Investigation Progress is the authoritative current operator decision.
+// Recommendation is retained as the fallback for records without saved progress.
+async function loadCurrentInvestigationProgress(db, row) {
+  const entry = await db.prepare(`
+    SELECT id, raw_data, description
+    FROM evidence
+    WHERE investigation_id = ? AND client_id = ?
+      AND evidence_type = 'investigation_progress'
+    ORDER BY captured_at DESC, id DESC
+    LIMIT 1
+  `).bind(row.record_id, row.client_id).first();
+
+  if (!entry) return null;
+
+  let raw = {};
+  try {
+    const parsed = JSON.parse(entry.raw_data || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) raw = parsed;
+  } catch {
+    // Older progress records may only have the formatted description.
+  }
+
+  const description = cleanText(entry.description);
+  const read = (label, nextLabel) => {
+    const start = description.indexOf(label + ":");
+    if (start < 0) return "";
+    const from = start + label.length + 1;
+    const to = nextLabel ? description.indexOf("\n\n" + nextLabel + ":", from) : -1;
+    return description.slice(from, to < 0 ? undefined : to).trim();
+  };
+
+  const question = cleanText(raw.nextQuestion || raw.next_question) ||
+    read("Next Question", "Next Evidence");
+  const nextEvidence = cleanText(raw.nextEvidence || raw.next_evidence) ||
+    read("Next Evidence");
+  if (!question && !nextEvidence) return null;
+
+  const terminalWork = await db.prepare(`
+    SELECT title FROM work_items
+    WHERE investigation_id = ? AND client_id = ?
+      AND ${normalizedStatus("status", "open")} IN (
+        'complete', 'completed', 'closed', 'resolved', 'cancelled', 'canceled',
+        'archived', 'ignored', 'no_action', 'published'
+      )
+  `).bind(row.record_id, row.client_id).all();
+
+  const normalizedTitle = value => cleanText(value).toLowerCase().replace(/\s+/g, "_");
+  const terminalQuestion = Boolean(question) && rowsOf(terminalWork).some(work =>
+    normalizedTitle(work.title) === normalizedTitle(question)
+  );
+
+  return terminalQuestion ? {
+    question: "The previously authorized Work Item is terminal; review the remaining Investigation objective.",
+    nextEvidence: "Review the saved findings and completed Work history; record the next evidence-supported decision. Do not repeat completed work."
+  } : { question, nextEvidence };
+}
+
+function mapHighestPriorityDecision(row, investigationProgress = null) {
   const recordType = String(row.record_type || "");
   const recordId = Number(row.record_id);
   const clientCode = String(row.client_code || "");
@@ -506,6 +571,7 @@ function mapHighestPriorityDecision(row) {
       : `Review Investigation #${recordId}`);
 
   const why =
+    (investigationProgress && (investigationProgress.question || "Review the latest saved Investigation decision.")) ||
     cleanText(row.why_it_matters) ||
     cleanText(row.description) ||
     "Review the linked operational record before deciding what happens next.";
@@ -549,6 +615,9 @@ function mapHighestPriorityDecision(row) {
     },
 
     nextAction: {
+      guidance: recordType === "investigation"
+        ? (investigationProgress?.nextEvidence || "Open the investigation, review the evidence, and decide the specific work required.")
+        : "Open the committed work item and complete the next verified step.",
       label:
         recordType === "work_item"
           ? `Open Work Item #${recordId}`
