@@ -1,12 +1,18 @@
 <!-- =========================================================
    Global Concepts Media Operating System
    File: today.html
-   Version: 3.6.17
+   Version: 3.6.18
    Status: Production Candidate
    Source: Production today.html 3.6.8
    Sprint: Today — Operator Copy Cleanup
    Purpose: Preserve the locked Today workflow and production logic while removing
             non-operational explanatory copy from the operator interface.
+
+   Changes in 3.6.18:
+   - Adds an operator-confirmed non-social promotion launch record for an exact due promotion-start milestone.
+   - Captures actual launch date, channel and optional evidence reference in existing durable D1 Forward Look dispositions.
+   - Preserves authoritative promotion dates, takedowns, other commitments, and existing social-publishing evidence logic.
+   - Shows recorded launch evidence in the Forward Look review panel without claiming retail fulfillment.
 
    Changes in 3.6.17:
    - Loads the simplified existing Quick Action, without the Review Ledger UI.
@@ -2096,7 +2102,8 @@
 <div class="forward-look-list" id="forward-look-list"><div class="forward-look-empty">Checking Prospect CRM, Calendar, Media, and open dated operating records…</div></div>
 <div class="forward-look-more" hidden id="forward-look-more"></div>
 <div class="forward-look-review-panel" id="forward-look-review-panel" hidden>
-<p class="forward-look-review-intro">Review closed social-post outcomes and correct recorded platform evidence. The original schedule stays intact; earlier decisions are retained when saved.</p>
+<p class="forward-look-review-intro">Review recorded promotion launches and correct closed social-post outcomes. The original schedule stays intact; earlier social decisions are retained when saved.</p>
+<div id="forward-look-promotion-launch-history" aria-live="polite" hidden></div>
 <div class="forward-look-review-list" id="forward-look-review-list" aria-live="polite"></div>
 </div>
 </section>
@@ -2119,6 +2126,12 @@
 .social-resolution-platform label{display:block;font-size:12px;font-weight:700;margin-top:9px}
 .social-resolution-platform input,.social-resolution-platform select,.social-resolution-dialog textarea{display:block;width:100%;padding:9px;margin-top:4px;border:1px solid #ccd7e4;border-radius:7px;background:white;color:#12243a;font-size:14px}
 .social-resolution-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:15px}
+.promotion-launch-confirmation{display:flex;gap:9px;align-items:flex-start;margin-top:14px;font-size:13px;line-height:1.5}
+.promotion-launch-confirmation input{flex:none;width:17px;height:17px;margin:2px 0 0;accent-color:var(--gcm-blue-600)}
+#forward-look-promotion-launch-history{display:grid;gap:9px;margin-bottom:12px}
+#forward-look-promotion-launch-history[hidden]{display:none}
+#forward-look-promotion-launch-history h3{margin:0;color:var(--gcm-navy-950);font-size:.85rem}
+#forward-look-promotion-launch-history .forward-look-review-row{overflow-wrap:anywhere}
 </style>
 <dialog id="social-post-resolution-dialog" class="social-resolution-dialog">
   <form id="social-post-resolution-form">
@@ -2131,6 +2144,35 @@
       <button type="button" id="social-post-resolution-all-missed" class="button button-secondary">All missed</button>
       <button type="button" id="social-post-resolution-cancel" class="button button-secondary">Cancel</button>
       <button type="submit" id="social-post-resolution-save" class="button button-primary">Save outcomes</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="promotion-launch-dialog" class="social-resolution-dialog" aria-labelledby="promotion-launch-heading">
+  <form id="promotion-launch-form">
+    <header><h2 id="promotion-launch-heading">Record promotion launch</h2><p id="promotion-launch-context"></p></header>
+    <p class="social-resolution-note">Record when a promotion actually launched. Only its start commitment will close; the takedown, scheduled social posts and other duties remain open.</p>
+    <fieldset class="social-resolution-platform">
+      <legend>Launch details</legend>
+      <label for="promotion-launch-channel">Publication channel</label>
+      <select id="promotion-launch-channel" required>
+        <option value="">Select a channel</option>
+        <option value="Website">Website</option>
+        <option value="Email / newsletter">Email / newsletter</option>
+        <option value="In-store materials">In-store materials</option>
+        <option value="Other">Other (describe in evidence)</option>
+      </select>
+      <label for="promotion-launch-date">Actual launch date</label>
+      <input id="promotion-launch-date" type="date" required>
+      <label for="promotion-launch-evidence">Evidence reference or operator note (optional unless Other)</label>
+      <textarea id="promotion-launch-evidence" rows="3" maxlength="1500" placeholder="Publication URL, archived reference, or details of the confirmed launch"></textarea>
+    </fieldset>
+    <label class="promotion-launch-confirmation" for="promotion-launch-confirmed">
+      <input id="promotion-launch-confirmed" type="checkbox" required>
+      <span>I confirm the promotion launched on this date through the selected channel. This does not verify other channels, stock, checkout or fulfillment.</span>
+    </label>
+    <div class="social-resolution-actions">
+      <button type="button" id="promotion-launch-cancel" class="button button-secondary">Cancel</button>
+      <button type="submit" id="promotion-launch-save" class="button button-primary">Save launch</button>
     </div>
   </form>
 </dialog>
@@ -3259,6 +3301,13 @@
           && Number.isFinite(forwardDaysUntil(relatedFlight.endDate))
           && forwardDaysUntil(relatedFlight.endDate) < 0;
 
+        const promotionLaunchDue = event.kind === "promotion" &&
+          Boolean(event.key && event.sourceKey) &&
+          Number.isSafeInteger(Number(event.scheduleItemId)) &&
+          Number(event.scheduleItemId) > 0 &&
+          Number.isFinite(forwardDaysUntil(event.startDate)) &&
+          forwardDaysUntil(event.startDate) <= 0;
+
         addForwardLookItem(target, {
           date: event.startDate,
           kind: kind,
@@ -3267,9 +3316,9 @@
           href: href,
           key: "schedule|" + cleanDisplay(event.key || event.sourceKey) + "|" + event.startDate,
           platforms: event.kind === "social_post" ? ((event.metadata && Array.isArray(event.metadata.channels) && event.metadata.channels.length) ? event.metadata.channels : ["Facebook","Google Business Profile","Instagram"]) : [],
-          manageKind: event.kind === "social_post" ? "social_post" : (radioRunPassed ? "schedule_passed" : ""),
-          manageId: event.kind === "social_post" ? String(event.scheduleItemId || "") : (radioRunPassed ? cleanDisplay(event.key) : ""),
-          manageLabel: event.kind === "social_post" ? "Record" : (radioRunPassed ? "Manage" : "")
+          manageKind: event.kind === "social_post" ? "social_post" : (promotionLaunchDue ? "promotion_start" : (radioRunPassed ? "schedule_passed" : "")),
+          manageId: event.kind === "social_post" || promotionLaunchDue ? String(event.scheduleItemId || "") : (radioRunPassed ? cleanDisplay(event.key) : ""),
+          manageLabel: event.kind === "social_post" ? "Record" : (promotionLaunchDue ? "Record Launch" : (radioRunPassed ? "Manage" : ""))
         });
       }
 
@@ -3411,6 +3460,7 @@
         forwardLookList.querySelectorAll("[data-forward-manage-kind]").forEach(function(button) {
           button.addEventListener("click", function() {
             if (button.dataset.forwardManageKind === "social_post") openSocialPostResolution(button);
+            else if (button.dataset.forwardManageKind === "promotion_start") openPromotionLaunch(button);
             else closePassedForwardLookItem(button);
           });
         });
@@ -3431,6 +3481,7 @@
 
       function renderClosedSocialOutcomes() {
         if (!forwardLookReviewPanel || forwardLookReviewPanel.hidden || !forwardLookReviewList) return;
+        renderRecordedPromotionLaunches();
         if (forwardLookDispositionsUnavailable) {
           forwardLookReviewList.innerHTML = '<p class="forward-look-empty">Publishing history could not be loaded. Refresh Today to try again.</p>';
           return;
@@ -3476,6 +3527,137 @@
           if (!forwardLookLoaded) forwardLookReviewList.textContent = "Loading publishing history…";
           else renderClosedSocialOutcomes();
         }
+      });
+
+      function promotionLaunchEvent(forwardKey, scheduleItemId) {
+        if (!forwardKey || !Number.isSafeInteger(Number(scheduleItemId)) || Number(scheduleItemId) <= 0) return null;
+        return forwardLookScheduleEvents.find(function(ev) {
+          return ev && ev.kind === "promotion" && ev.key && ev.sourceKey &&
+            Number(ev.scheduleItemId) === Number(scheduleItemId) &&
+            ("schedule|" + cleanDisplay(ev.key) + "|" + ev.startDate).toLowerCase() === String(forwardKey).toLowerCase();
+        }) || null;
+      }
+
+      function promotionLaunchDateValid(promotion, actualDate, today) {
+        const start = forwardDateOnly(promotion && promotion.startDate);
+        const end = forwardDateOnly(promotion && (promotion.endDate || promotion.startDate));
+        const actual = forwardDateOnly(actualDate);
+        const now = forwardDateOnly(today);
+        return Boolean(start && end && actual && now && actual === actualDate && start <= end &&
+          start <= actual && actual <= end && actual <= now);
+      }
+
+      function promotionLaunchEvidencePayload(row) {
+        if (!row || row.kind !== "promotion_start" || row.disposition !== "closed_passed") return null;
+        try {
+          const data = JSON.parse(row.reason || "{}");
+          return data.schema === "gcm-promotion-launch-v1" && data.operatorConfirmed === true ? data : null;
+        } catch { return null; }
+      }
+
+      function renderRecordedPromotionLaunches() {
+        const history = document.getElementById("forward-look-promotion-launch-history");
+        if (!history) return;
+        const rows = forwardLookDispositionsUnavailable ? [] : [...forwardLookDispositionByKey.values()]
+          .filter(row => promotionLaunchEvidencePayload(row))
+          .sort((a,b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+        history.hidden = !rows.length;
+        history.innerHTML = !rows.length ? "" : '<h3>Recorded promotion launches</h3>' + rows.slice(0,50).map(function(row) {
+          const data = promotionLaunchEvidencePayload(row);
+          return '<div class="forward-look-review-row"><div><strong>' + escapeHtml(row.title || "Promotion launch") +
+            '</strong><span>Scheduled ' + escapeHtml(data.plannedDate) + ' · Actual launch ' + escapeHtml(data.actualDate) +
+            ' · ' + escapeHtml(data.channel) + ' · Operator confirmed' +
+            (data.evidenceReference ? ' · ' + escapeHtml(data.evidenceReference) : '') +
+            '</span></div></div>';
+        }).join("");
+      }
+
+      function openPromotionLaunch(button) {
+        const dialog = document.getElementById("promotion-launch-dialog");
+        const form = document.getElementById("promotion-launch-form");
+        const forwardKey = cleanDisplay(button.dataset.forwardManageKey);
+        const scheduleItemId = Number(button.dataset.forwardManageId);
+        const promotion = promotionLaunchEvent(forwardKey, scheduleItemId);
+        if (!dialog || !form || !promotion || forwardLookDispositionsUnavailable ||
+            forwardLookClosedKeys.has(forwardKey.toLowerCase())) {
+          window.alert("The exact open promotion record could not be verified. Refresh Today and try again.");
+          return;
+        }
+        const start = forwardDateOnly(promotion.startDate);
+        const end = forwardDateOnly(promotion.endDate || promotion.startDate);
+        const today = forwardBusinessDate();
+        if (!start || !end || end < start || today < start) {
+          window.alert("The promotion is not yet due or its schedule dates are unavailable.");
+          return;
+        }
+        form.reset();
+        form.dataset.forwardKey = forwardKey;
+        form.dataset.scheduleItemId = String(scheduleItemId);
+        document.getElementById("promotion-launch-heading").textContent = cleanDisplay(promotion.title, "Record promotion launch");
+        document.getElementById("promotion-launch-context").textContent =
+          [cleanDisplay(promotion.clientName || promotion.clientCode), "Scheduled " + start + " – " + end].filter(Boolean).join(" · ");
+        const dateInput = document.getElementById("promotion-launch-date");
+        dateInput.min = start;
+        dateInput.max = end < today ? end : today;
+        dateInput.value = "";
+        if (dialog.open) dialog.close();
+        dialog.showModal();
+      }
+
+      async function savePromotionLaunch(event) {
+        event.preventDefault();
+        const dialog = document.getElementById("promotion-launch-dialog");
+        const form = event.currentTarget;
+        const button = document.getElementById("promotion-launch-save");
+        const forwardKey = cleanDisplay(form.dataset.forwardKey);
+        const scheduleItemId = Number(form.dataset.scheduleItemId);
+        const promotion = promotionLaunchEvent(forwardKey, scheduleItemId);
+        const channel = document.getElementById("promotion-launch-channel").value;
+        const actualDate = document.getElementById("promotion-launch-date").value;
+        const evidenceReference = document.getElementById("promotion-launch-evidence").value.trim();
+        const confirmed = document.getElementById("promotion-launch-confirmed").checked;
+        if (button.disabled) return;
+        if (!promotion || forwardLookDispositionsUnavailable || forwardLookClosedKeys.has(forwardKey.toLowerCase())) {
+          window.alert("The exact open promotion record could not be verified. Refresh Today and try again.");
+          return;
+        }
+        if (!["Website","Email / newsletter","In-store materials","Other"].includes(channel) || !confirmed ||
+            !promotionLaunchDateValid(promotion, actualDate, forwardBusinessDate()) ||
+            (channel === "Other" && !evidenceReference)) {
+          window.alert("Select a launch channel, enter the actual date within the approved promotion period, add details if Other, and confirm the outcome.");
+          return;
+        }
+        button.disabled = true;
+        try {
+          await forwardLookPost("forward-look-operations", {
+            operation: "close_passed",
+            forwardKey: forwardKey,
+            kind: "promotion_start",
+            title: cleanDisplay(promotion.title, "Promotion start"),
+            reason: JSON.stringify({
+              schema: "gcm-promotion-launch-v1",
+              scheduleItemId: scheduleItemId,
+              promotionSourceKey: cleanDisplay(promotion.sourceKey),
+              plannedDate: forwardDateOnly(promotion.startDate),
+              actualDate: actualDate,
+              channel: channel,
+              evidenceReference: evidenceReference,
+              operatorConfirmed: true
+            }),
+            reviewedBy: "Andy"
+          });
+          dialog.close();
+          await loadForwardLook();
+        } catch (error) {
+          window.alert(error?.message || "Could not save the promotion launch.");
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      document.getElementById("promotion-launch-form").addEventListener("submit", savePromotionLaunch);
+      document.getElementById("promotion-launch-cancel").addEventListener("click", function() {
+        document.getElementById("promotion-launch-dialog").close();
       });
 
       function openSocialPostResolution(button) {
@@ -4263,7 +4445,7 @@
         renderDashboard(data);
       });
 
-      const TODAY_VERSION = "3.6.17";
+      const TODAY_VERSION = "3.6.18";
       if (!window.GCMOShell) {
         console.error(`Today ${TODAY_VERSION}: shared/gcm-shell.js did not load.`);
       } else {
